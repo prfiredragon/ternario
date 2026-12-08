@@ -1,6 +1,6 @@
 [package]
 name = "ternario-bench"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Benchmark de RAM física (DDR4) y CPU: Binario vs Ternario (2-bit, 3-bit->2-trit, 5-trit/byte)"
 
