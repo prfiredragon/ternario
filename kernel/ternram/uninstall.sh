@@ -7,6 +7,7 @@ PKG_VER="0.3.0"
 DKMS_SRC="/usr/src/${PKG_NAME}-${PKG_VER}"
 MODULES_LOAD_CONF="/etc/modules-load.d/${PKG_NAME}.conf"
 UDEV_RULE="/etc/udev/rules.d/99-${PKG_NAME}.rules"
+MODPROBE_CONF="/etc/modprobe.d/${PKG_NAME}.conf"
 
 if [[ "${EUID}" -ne 0 ]]; then
     echo "Error: ejecuta este script con sudo:"
@@ -22,7 +23,7 @@ if lsmod | grep -q "^${MOD_NAME}\b"; then
 fi
 
 echo "==> [2/4] Eliminando configuración de arranque y regla udev..."
-rm -f "${MODULES_LOAD_CONF}" "${UDEV_RULE}"
+rm -f "${MODULES_LOAD_CONF}" "${UDEV_RULE}" "${MODPROBE_CONF}"
 if command -v udevadm >/dev/null 2>&1; then
     udevadm control --reload-rules
 fi

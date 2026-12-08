@@ -39,6 +39,20 @@ module! {
     authors: ["Robert"],
     description: "Gestor dinámico de pools de RAM ternaria (/dev/ternram-ctl): crea, abre y borra pools por ioctl",
     license: "GPL",
+    params: {
+        max_total_mb: u64 {
+            default: 4096,
+            description: "RAM total máxima (MiB) sumando todos los pools (default 4096 = 4 GiB)",
+        },
+        max_pool_mb: u64 {
+            default: 2048,
+            description: "Tamaño máximo (MiB) de un solo pool (default 2048 = 2 GiB)",
+        },
+        max_pools: u64 {
+            default: 64,
+            description: "Número máximo de pools simultáneos (1..=256, default 64)",
+        },
+    },
 }
 
 // ============================================================================
@@ -49,9 +63,20 @@ const PAGE_SIZE: usize = 4096;
 const MIB: usize = 1024 * 1024;
 
 /// Límites de seguridad (la RAM de `vmalloc_user` está fijada y no se swapea).
-const MAX_POOL_BYTES: usize = 2048 * MIB; // 2 GiB por pool
-const MAX_TOTAL_BYTES: usize = 4096 * MIB; // 4 GiB sumando todos los pools
-const MAX_POOLS: usize = 64;
+/// Se configuran al cargar el módulo (`options ternram_ctl max_total_mb=16384 ...` en
+/// `/etc/modprobe.d/ternram-ctl.conf`) y valen por defecto 4 GiB en total / 2 GiB por pool / 64 pools.
+/// `HARD_MAX_POOLS` es el techo absoluto de la tabla de pools (y del buffer de `LIST` del cliente).
+const HARD_MAX_POOLS: usize = 256;
+
+fn max_total_bytes() -> usize {
+    (module_parameters::max_total_mb.value() as usize).saturating_mul(MIB)
+}
+fn max_pool_bytes() -> usize {
+    (module_parameters::max_pool_mb.value() as usize).saturating_mul(MIB)
+}
+fn max_pools() -> usize {
+    (module_parameters::max_pools.value() as usize).clamp(1, HARD_MAX_POOLS)
+}
 
 const TERN_NAME_MAX: usize = 32; // incluye NUL final
 
@@ -218,7 +243,7 @@ impl Pool {
     /// Reserva cuota global + `vmalloc_user` (cero-inicializada). `size` ya viene alineado a página.
     fn alloc(name: [u8; TERN_NAME_MAX], size: usize, flags: u64) -> Result<Pool> {
         let prev = TOTAL_BYTES.fetch_add(size, Ordering::AcqRel);
-        if prev + size > MAX_TOTAL_BYTES {
+        if prev.saturating_add(size) > max_total_bytes() {
             TOTAL_BYTES.fetch_sub(size, Ordering::AcqRel);
             return Err(code::ENOSPC);
         }
@@ -798,7 +823,7 @@ fn ctl_create(me: &TernRamCtl, req: &mut TernPoolReq) -> Result {
         return Err(code::EINVAL);
     }
     let size = round_up_pages(req.size_bytes)?;
-    if size < 2 * PAGE_SIZE || size > MAX_POOL_BYTES {
+    if size < 2 * PAGE_SIZE || size > max_pool_bytes() {
         return Err(code::EINVAL);
     }
     let new_pool = Arc::new(Pool::alloc(name, size, want_flags)?, GFP_KERNEL)?;
@@ -812,7 +837,7 @@ fn ctl_create(me: &TernRamCtl, req: &mut TernPoolReq) -> Result {
         drop(new_pool);
         return bind_existing(me, &mut guard, existing, req, excl);
     }
-    if guard.pools.len() >= MAX_POOLS {
+    if guard.pools.len() >= max_pools() {
         return Err(code::ENOSPC);
     }
     guard.pools.push(new_pool.clone(), GFP_KERNEL)?;
@@ -880,7 +905,7 @@ fn ctl_list(req: &mut TernListReq) -> Result {
     {
         let guard = TERN_REG.lock();
         total = guard.pools.len();
-        let take = total.min(req.max_entries as usize).min(MAX_POOLS);
+        let take = total.min(req.max_entries as usize).min(HARD_MAX_POOLS);
         for p in guard.pools.iter().take(take) {
             entries.push(
                 TernPoolEntry {
@@ -915,10 +940,10 @@ fn ctl_stats() -> TernStats {
     let guard = TERN_REG.lock();
     TernStats {
         total_bytes: TOTAL_BYTES.load(Ordering::Acquire) as u64,
-        max_total_bytes: MAX_TOTAL_BYTES as u64,
-        max_pool_bytes: MAX_POOL_BYTES as u64,
+        max_total_bytes: max_total_bytes() as u64,
+        max_pool_bytes: max_pool_bytes() as u64,
         pools: guard.pools.len() as u64,
-        max_pools: MAX_POOLS as u64,
+        max_pools: max_pools() as u64,
     }
 }
 
@@ -1113,9 +1138,9 @@ impl kernel::Module for TernRamCtlModule {
 
         pr_info!(
             "ternram_ctl: /dev/ternram-ctl listo (pools dinámicos; máx {} pools, {} MiB por pool, {} MiB en total)\n",
-            MAX_POOLS,
-            MAX_POOL_BYTES / MIB,
-            MAX_TOTAL_BYTES / MIB
+            max_pools(),
+            max_pool_bytes() / MIB,
+            max_total_bytes() / MIB
         );
 
         Ok(Self {

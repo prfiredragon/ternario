@@ -237,7 +237,7 @@ pub fn destroy(name: &str) -> io::Result<PoolReq> {
 /// Lista los pools existentes.
 pub fn list() -> io::Result<Vec<PoolEntry>> {
     let fd = open_ctl()?;
-    let mut buf = vec![PoolEntry::default(); 64];
+    let mut buf = vec![PoolEntry::default(); 256];
     let mut req = ListReq {
         user_ptr: buf.as_mut_ptr() as u64,
         max_entries: buf.len() as u64,

@@ -10,6 +10,7 @@ SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DKMS_SRC="/usr/src/${PKG_NAME}-${PKG_VER}"
 MODULES_LOAD_CONF="/etc/modules-load.d/${PKG_NAME}.conf"
 UDEV_RULE="/etc/udev/rules.d/99-${PKG_NAME}.rules"
+MODPROBE_CONF="/etc/modprobe.d/${PKG_NAME}.conf"
 
 if [[ "${EUID}" -ne 0 ]]; then
     echo "Error: ejecuta este script con sudo:"
@@ -68,6 +69,19 @@ printf '%s\n' "${MOD_NAME}" > "${MODULES_LOAD_CONF}"
 echo "==> [5/6] Configurando regla udev para permisos 0600 de ${OWNER_USER} (${UDEV_RULE})..."
 printf 'KERNEL=="%s", OWNER="%s", MODE="0600"\n' "${DEV_NAME}" "${OWNER_USER}" > "${UDEV_RULE}"
 udevadm control --reload-rules
+
+if [[ ! -f "${MODPROBE_CONF}" ]]; then
+    cat > "${MODPROBE_CONF}" <<CONF
+# ternram_ctl: límites de RAM ternaria (se aplican al cargar el módulo).
+# Defaults: 4 GiB en total, 2 GiB por pool, 64 pools. Ejemplo para un modelo de IA de 16 GiB:
+#   options ternram_ctl max_total_mb=20480 max_pool_mb=16384
+# Después: sudo modprobe -r ternram_ctl && sudo modprobe ternram_ctl   (sin pools en uso)
+options ternram_ctl max_total_mb=4096 max_pool_mb=2048 max_pools=64
+CONF
+    echo "    Creado ${MODPROBE_CONF} con los límites por defecto (4 GiB)."
+else
+    echo "    Conservando ${MODPROBE_CONF} existente (tus límites no se sobrescriben)."
+fi
 
 echo "==> [6/6] Cargando módulo ${MOD_NAME} y verificando /dev/${DEV_NAME}..."
 modprobe "${MOD_NAME}"

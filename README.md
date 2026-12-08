@@ -1,38 +1,142 @@
 # ternario-v2 — `ternram_ctl`: pools de RAM ternaria dinámicos (`/dev/ternram-ctl`)
 
-> Copia experimental de `crates/ternario` (el original **no se toca**). Convive con `ternram` v0.2:
+> Copia experimental de `crates/ternario` (el original **no se toca**). Convive con `ternram` v0.2 sin chocar:
 > distinto módulo (`ternram_ctl`), dispositivo (`/dev/ternram-ctl`) y paquete DKMS (`ternram-ctl 0.3.0`).
 
-Un único dispositivo de control; cada app crea **su pool nombrado y del tamaño que necesite**, sin tocar
-`modprobe.conf` ni recargar el módulo, y lo libera al terminar.
+## Qué aporta frente a `ternram` v0.2
 
-| ioctl | Qué hace |
-|---|---|
-| `TERN_CTL_CREATE` | Crea (o abre si existe) el pool `name` de `size_bytes` (redondeado a páginas). Liga el descriptor al pool. |
-| `TERN_CTL_OPEN` | Abre un pool existente (nunca lo crea). |
-| `TERN_CTL_DESTROY` | Borra el pool: el nombre queda libre ya y la RAM vuelve a Linux al cerrarse el último descriptor. Nombre vacío = pool ligado al fd. |
-| `TERN_CTL_LIST` / `STATS` / `POOL_INFO` | Inspección de pools, cuotas y estado. |
-| `GET_INFO`, `LOAD_TRITS`, `SUM_KERNEL`, `DOT_KERNEL`, `GET_TRIT`, `CLEAR`, `mmap` | Igual que `ternram` v0.2, pero sobre el pool ligado al descriptor (2 slots de `size/2`). |
+| | `ternram` v0.2 (`crates/ternario`) | `ternram_ctl` v0.3 (`ternario-v2`) |
+|---|---|---|
+| Dispositivo | `/dev/ternram` | `/dev/ternram-ctl` |
+| Pools | 1 fijo de 64 MiB, compilado en el código | **Los que haga falta, con nombre y tamaño pedidos por `ioctl`** |
+| Reservar / liberar | Al cargar / descargar el módulo | **`CREATE` / `DESTROY` en caliente**, o `AUTO_FREE` al cerrar la app |
+| Cambiar tamaños | Editar código y recompilar | **Parámetros del módulo** (`/etc/modprobe.d`), sin recompilar |
+| Varios proyectos | No | Sí, cada app su pool aislado (`invest`, `vision`, `llm`…) |
+| Cliente Rust | Código `extern "C"` suelto | Crate [`ternram-client`](crates/ternram-client) + CLI `ternramctl` |
 
-**Flags:** `TERN_POOL_AUTO_FREE` libera el pool cuando se cierra el último descriptor (también si la app crashea,
-porque el kernel cierra sus fds). `TERN_POOL_EXCL` hace que `CREATE` falle con `EEXIST` si el nombre ya existe.
-Sin `AUTO_FREE` el pool **persiste** entre reinicios de la app (hot-reload en `0 ms`) hasta `DESTROY`
-o hasta descargar el módulo.
+Cada app abre `/dev/ternram-ctl`, pide "crea el pool `invest` de 64 MiB", lo mapea con `mmap` (Zero-Copy) y,
+cuando termina, lo borra o deja que el kernel lo libere.
 
-**Seguridad:** nombres `[A-Za-z0-9._-]` (1..=31), máx. 64 pools, 2 GiB por pool y 4 GiB en total (constantes
-`MAX_*` en `ternram_ctl.rs`). Un `mmap` retiene el `struct file`, así que la RAM nunca se libera mientras haya
-un mapeo vivo (ni siquiera tras `DESTROY`).
+---
 
-```bash
-sudo ./kernel/ternram/install.sh            # DKMS + udev (0600, tu usuario) + carga al arranque
-cargo run -p ternram-client --bin ternramctl -- selftest
-cargo run -p ternram-client --bin ternramctl -- create invest 64
-cargo run -p ternram-client --bin ternramctl -- list
-cargo run -p ternram-client --bin ternramctl -- destroy invest
-sudo ./kernel/ternram/uninstall.sh
+## 1. Ciclo de vida de un pool
+
+```text
+open("/dev/ternram-ctl")  ──►  fd sin pool
+        │ ioctl CREATE {name, size, flags}   (o OPEN {name} si ya existe)
+        ▼
+fd ligado a UN pool  ──►  mmap(fd) = RAM física compartida y Zero-Copy
+        │ ioctl LOAD_TRITS / DOT_KERNEL / SUM_KERNEL / GET_TRIT / CLEAR / GET_INFO
+        ▼
+ DESTROY {name}  → el nombre queda libre ya; la RAM vuelve a Linux al cerrarse el último fd
+ close(fd)       → con AUTO_FREE y sin más fds, el pool se borra solo (también si la app crashea)
 ```
 
-Desde Rust: `ternram_client::TernPool::create("invest", 64 << 20, FLAG_AUTO_FREE)?` → `as_mut_slice()` (Zero-Copy).
+* **Un fd = un pool.** Para usar varios pools, abre varios fds. Un segundo `CREATE`/`OPEN` sobre el mismo fd devuelve `EBUSY`.
+* **Compartir:** varios procesos pueden hacer `OPEN` del mismo nombre y ven la misma memoria (`handles` cuenta los fds abiertos).
+* **Persistencia:** sin `AUTO_FREE` el pool **sigue vivo cuando la app se cierra** (hot-reload en `0 ms` al reiniciarla)
+  hasta un `DESTROY` explícito o hasta descargar el módulo (que libera todo lo que quede).
+* **Seguridad de memoria:** un `mmap` retiene el `struct file`, así que la RAM **nunca** se libera mientras exista un mapeo vivo,
+  ni siquiera después de `DESTROY` (que solo libera el nombre y marca el pool para liberarse al cerrar el último fd).
+
+### Flags de `CREATE`
+
+| Flag | Valor | Efecto |
+|---|---|---|
+| `TERN_POOL_AUTO_FREE` | `1 << 0` | Libera el pool al cerrarse el último fd que lo tiene abierto (cierre normal o crash). |
+| `TERN_POOL_EXCL` | `1 << 1` | `CREATE` falla con `EEXIST` si el nombre ya existe (por defecto lo abre). |
+
+Si el pool ya existía y pides un `size_bytes` distinto (≠ 0), `CREATE` devuelve `EINVAL`. Con `size_bytes = 0` solo abre.
+
+## 2. ABI de `ioctl` (tipo `'T'` = `0x54`)
+
+**Control de pools** (nuevos):
+
+| ioctl | Número | Argumento | Qué hace |
+|---|---|---|---|
+| `TERN_CTL_CREATE` | `0xC040_5410` | `TernPoolReq` (64 B) | Crea u abre el pool y liga el fd. Devuelve tamaño real, flags, `handles` y `created`. |
+| `TERN_CTL_OPEN` | `0xC040_5411` | `TernPoolReq` | Abre un pool existente (`ENOENT` si no existe). |
+| `TERN_CTL_DESTROY` | `0xC040_5412` | `TernPoolReq` | Borra el pool por nombre; con nombre vacío, el pool ligado al fd (`ENXIO` si no hay). |
+| `TERN_CTL_LIST` | `0xC020_5413` | `TernListReq` (32 B) + array de `TernPoolEntry` (56 B) | Lista los pools existentes (`total` y `written`). |
+| `TERN_CTL_STATS` | `0x8028_5414` | `TernStats` (40 B) | RAM reservada, límites vigentes y número de pools. |
+| `TERN_CTL_POOL_INFO` | `0xC040_5415` | `TernPoolReq` | Estado del pool ligado al fd (tamaño, flags, handles). |
+
+**Operaciones de datos** (mismos números que `ternram` v0.2, ahora sobre el pool ligado al fd; sin pool devuelven `ENXIO`):
+`GET_INFO` `0x8020_5401`, `LOAD_TRITS` `0xC028_5402`, `SUM_KERNEL` `0x8018_5403`, `GET_TRIT` `0xC010_5404`,
+`DOT_KERNEL` `0x8018_5405`, `CLEAR` `0x0000_5406` y `mmap`. Cada pool se divide en 2 slots de `size / 2` (para `DOT_KERNEL` y `ternario-bench`).
+
+`TernPoolReq`: `name[32]` (ASCII `[A-Za-z0-9._-]`, 1..=31 caracteres + NUL), `size_bytes`, `flags`, `handles` (salida), `created` (salida).
+
+**Errores:** `EINVAL` (nombre/tamaño inválido), `EEXIST` (`EXCL`), `ENOENT` (`OPEN`/`DESTROY` sin pool), `EBUSY` (fd ya ligado),
+`ENOSPC` (cuota global, máx. de pools o pool demasiado grande), `ENOMEM` (sin RAM), `ENXIO` (fd sin pool), `ENOTTY` (ioctl desconocido).
+
+## 3. Límites configurables (parámetros del módulo)
+
+La RAM de `vmalloc_user` queda **fijada** (no se swapea), por eso hay cuotas. Se fijan al cargar el módulo y no hace falta recompilar:
+
+| Parámetro | Default | Qué limita |
+|---|---|---|
+| `max_total_mb` | `4096` (4 GiB) | RAM total sumando todos los pools |
+| `max_pool_mb` | `2048` (2 GiB) | Un solo pool |
+| `max_pools` | `64` | Pools simultáneos (techo duro: 256) |
+
+`install.sh` crea `/etc/modprobe.d/ternram-ctl.conf` con los defaults y **no lo sobrescribe** si ya existe. Ejemplo para cargar un modelo de IA de 16 GiB:
+
+```bash
+# /etc/modprobe.d/ternram-ctl.conf
+options ternram_ctl max_total_mb=20480 max_pool_mb=16384 max_pools=64
+
+sudo modprobe -r ternram_ctl && sudo modprobe ternram_ctl      # aplicar (sin pools en uso: se pierden al recargar)
+sudo modprobe ternram_ctl max_total_mb=20480 max_pool_mb=16384  # alternativa: probar sin tocar el archivo
+cat /sys/module/ternram_ctl/parameters/max_total_mb           # valor vigente
+ternramctl stats                                               # límites + RAM reservada
+```
+
+Subir el límite no reserva nada: la RAM solo se pide en `CREATE` y se devuelve con `DESTROY`/`AUTO_FREE`. Comprueba tener RAM libre antes de crear pools grandes.
+
+## 4. Instalación y prueba
+
+```bash
+cd crates/ternario-v2
+sudo ./kernel/ternram/install.sh            # DKMS + udev (0600, tu usuario) + modprobe.conf + carga al arrancar
+cargo run --release -p ternram-client --bin ternramctl -- selftest   # debe terminar en "SELFTEST OK"
+sudo ./kernel/ternram/uninstall.sh          # quita módulo, DKMS, udev y modprobe.conf (RAM liberada)
+```
+
+Tras actualizar kernel, DKMS recompila el módulo automáticamente. Diagnóstico: `sudo dmesg | grep ternram_ctl`
+(registra cada pool creado/borrado/liberado).
+
+### CLI `ternramctl`
+
+```bash
+ternramctl create <nombre> <MiB> [--auto-free] [--excl]   # crea/abre un pool (la CLI lo suelta al terminar)
+ternramctl list                                            # nombre, tamaño, handles, flags
+ternramctl stats                                           # pools, RAM reservada y límites vigentes
+ternramctl destroy <nombre>                                # borra el pool
+ternramctl selftest                                        # create+mmap+open compartido+EXCL+destroy+auto-free
+```
+
+> Un pool creado sin `--auto-free` aparece en `list` con `HANDLES 0` cuando la CLI termina: sigue reservado hasta `destroy`.
+
+## 5. Usarlo desde Rust (`ternram-client`)
+
+```rust
+use ternram_client::{TernPool, FLAG_AUTO_FREE};
+
+// Crea (o abre) el pool "invest" de 64 MiB; se libera solo al cerrar la app, incluso si crashea.
+let pool = TernPool::create("invest", 64 << 20, FLAG_AUTO_FREE)?;
+let mem: &mut [u8] = pool.as_mut_slice();      // Zero-Copy sobre RAM física del kernel
+mem[0] = 1;
+
+let other = TernPool::open("invest")?;          // otro proceso/fd ve la misma memoria
+println!("{} handles", pool.info()?.handles);
+
+pool.destroy()?;                                // libera el nombre ya; la RAM vuelve a Linux al cerrar el último fd
+// ternram_client::list()? · ternram_client::stats()? · ternram_client::destroy("invest")?
+```
+
+`TernPool` desmapea (`munmap`) al soltarse (`Drop`). Los tests del crate verifican que tamaños de estructuras y números de `ioctl`
+coinciden con el kernel (el módulo lo comprueba además con `const assert!` al compilar).
 
 ---
 
@@ -75,17 +179,20 @@ let t1_neg = c1 & (!c0 | c2);
 ## 2. Estructura del Proyecto
 
 ```text
-ternario/
+ternario-v2/
 ├── Cargo.toml                  # Workspace Rust (LTO fat, opt-level 3)
 ├── .cargo/config.toml          # target-cpu=native (AVX2, BMI2, POPCNT)
 ├── crates/
 │   ├── ternario-core/          # Librería #![no_std]: codificaciones, AVX2/BMI2 y tests
-│   └── ternario-bench/         # Benchmark de RAM fría (barrido L3 64 MiB) + cliente /dev/ternram
+│   ├── ternario-bench/         # Benchmark de RAM fría (barrido L3 64 MiB) + cliente /dev/ternram (v0.2)
+│   └── ternram-client/         # Cliente de /dev/ternram-ctl: TernPool (create/open/destroy/list/stats) + CLI ternramctl
 └── kernel/
-    └── ternram/                # Módulo del Kernel Linux en Rust puro (ternram.ko)
+    └── ternram/                # Módulo del Kernel Linux en Rust puro (ternram_ctl.ko, v0.3)
         ├── Kbuild              # Compilación Kbuild con +popcnt,+bmi2 (solo GPR, sin FPU)
         ├── Makefile
-        └── ternram.rs          # Driver MiscDevice /dev/ternram (ioctl Ring 0 + mmap Zero-Copy)
+        ├── dkms.conf           # Paquete DKMS ternram-ctl 0.3.0
+        ├── install.sh / uninstall.sh   # DKMS + udev (0600) + /etc/modprobe.d/ternram-ctl.conf
+        └── ternram_ctl.rs      # Driver MiscDevice /dev/ternram-ctl (pools dinámicos + ioctl Ring 0 + mmap Zero-Copy)
 ```
 
 ---
@@ -151,7 +258,10 @@ cargo run --release -p ternario-bench -- --size-mb 512 --mt
 cargo run --release -p ternario-bench -- --gemv --mt --iters 5
 ```
 
-### Módulo del Kernel `/dev/ternram` (Fase 2)
+### Módulo del Kernel `/dev/ternram` (Fase 2, módulo v0.2 original)
+> En esta copia el módulo es `ternram_ctl` (ver secciones 1-5 arriba); estos pasos describen el benchmark original sobre `/dev/ternram` y
+> requieren compilar/cargar el `ternram.ko` de `crates/ternario`.
+
 Requiere `linux-headers` con `CONFIG_RUST=y` y el mismo `rustc` con el que se compiló el kernel (`/usr/bin/rustc` en Arch Linux):
 
 ```bash
