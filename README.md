@@ -145,7 +145,7 @@ coinciden con el kernel (el módulo lo comprueba además con `const assert!` al 
 Experimento de ingeniería de sistemas y arquitectura de memoria diseñado en **Rust** para validar en hardware real (`x86_64` binario + DDR4) cuánto rendimiento y densidad de RAM se gana al representar datos en **lógica ternaria balanceada `{-1, 0, +1}`**, comparando:
 
 1. **User-Space (Fase 1):** Binario nativo (`i8` con `AVX2`) frente a 4 esquemas ternarios, incluyendo el esquema propio **`3 bits → 2 trits`** (variante pura `1.50 b/trit` y variante exacta sin pérdida `~1.67 b/trit`).
-2. **Kernel-Space (Fase 2):** Un módulo cargable del Kernel de Linux escrito en **Rust puro (`Rust-for-Linux`)** que crea `/dev/ternram`, reserva RAM física temporalmente vía `vmalloc_user` y expone tanto cómputo en **Ring 0 (`ioctl`)** como acceso directo **`mmap` Zero-Copy**.
+2. **Kernel-Space (Fase 2):** Un módulo cargable del Kernel de Linux escrito en **Rust puro (`Rust-for-Linux`)** que crea `/dev/ternram-ctl`, gestiona pools nombrados de RAM física vía `vmalloc_user` y expone tanto cómputo en **Ring 0 (`ioctl`)** como acceso directo **`mmap` Zero-Copy**.
 
 ---
 
@@ -184,7 +184,7 @@ ternario-v2/
 ├── .cargo/config.toml          # target-cpu=native (AVX2, BMI2, POPCNT)
 ├── crates/
 │   ├── ternario-core/          # Librería #![no_std]: codificaciones, AVX2/BMI2 y tests
-│   ├── ternario-bench/         # Benchmark de RAM fría (barrido L3 64 MiB) + cliente /dev/ternram (v0.2)
+│   ├── ternario-bench/         # Benchmark de RAM fría (barrido L3 64 MiB) + cliente dinámico /dev/ternram-ctl (crea y destruye su pool)
 │   └── ternram-client/         # Cliente de /dev/ternram-ctl: TernPool (create/open/destroy/list/stats) + CLI ternramctl
 └── kernel/
     └── ternram/                # Módulo del Kernel Linux en Rust puro (ternram_ctl.ko, v0.3)
@@ -221,62 +221,55 @@ Medidos en **AMD Ryzen 5 5600X (Zen 3, 6C/12T, L3 32 MiB, Dual-Channel DDR4)** b
 | **3b. `3-bit → 2-trit` Exacta (`u64`)** | `214 MiB` | **`150.52` (`3.57 ms`)** | **`6.21x`** | **`62.84` (`8.54 ms`)** | **`4.87x`** | `29.33 GiB/s` |
 | **4. Packed Tryte (5-trit/byte)** | `205 MiB` | `118.45` (`4.53 ms`) | `4.89x` | `29.80` (`18.02 ms`) | `2.31x` | `22.06 GiB/s` |
 
-### Fase 2: Módulo del Kernel `/dev/ternram` (`256 MiB` Dual-Slot A+B, `1 GiB` binario equivalente, 12 hilos)
+### Fase 2: Módulo del Kernel `/dev/ternram-ctl` (pool dinámico `128 MiB`, 12 hilos)
 
-Medido con `--kernel-only --size-mb 512 --iters 5 --mt` (**536.87 MTrits por vector**, `1024 MiB` binarios en `A+B` comprimidos en `256 MiB` (`2-bit`) o **`192 MiB`** (`3-bit → 2-trit`) dentro del Kernel):
+Medido con `--kernel-only --mt --iters 5` (**268.44 MTrits por vector**, `512 MiB` binarios en `A+B`; `ternario-bench` crea un pool temporal `bench-<pid>` de **`128.00 MiB`** vía `ternram-client`, ejecuta las pruebas y lo destruye al terminar):
 
 | Modo / Canal | RAM Física (`A+B`) | Carga Ring 0 (`bin→tern`) | Suma (`GT/s`) | Dot `A·B` (`GT/s`) | Speedup `A·B` | Bus DDR4 (`Dot`) | Latencia Rand |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| **Baseline Binario (`i8` AVX2, 12h)** | `1024 MiB` | — | `24.38` | `14.56` (`36.88 ms`) | `1.00x` | `27.1 GiB/s` | `14.27 ns` |
-| **Kernel `2-bit` (`ioctl` Ring 0, 1h)** | `256 MiB` | `174.5 ms` (`5.73 GiB/s`) | `95.39` (`3.91x`) | `46.21` (`11.61 ms`) | `3.17x` | `21.53 GiB/s` | `258.9 ns` |
-| **Kernel `2-bit` (`mmap` Zero-Copy, 12h)** | `256 MiB` | — | `138.32` (`5.67x`) | `70.30` (`7.64 ms`) | `4.83x` | `32.73 GiB/s` | **`24.01 ns`** |
-| **Kernel `3-bit → 2-trit` (`ioctl` Ring 0, 1h)** | **`192 MiB`** | `195.1 ms` (`5.13 GiB/s`) | `116.64` (`4.79x`) | `44.59` (`12.04 ms`) | `3.06x` | `15.58 GiB/s` | `248.0 ns` |
-| **Kernel `3-bit → 2-trit` (`mmap` Zero-Copy, 12h)** | **`192 MiB`** | — | **`181.12` (`7.43x`)** | **`96.32` (`5.57 ms`)** | **`6.62x`** | **`33.64 GiB/s`** | `25.19 ns` |
+| **Baseline Binario (`i8` AVX2, 12h)** | `512 MiB` | — | `34.15` (`7.86 ms`) | `17.05` (`15.74 ms`) | `1.00x` | — | `14.20 ns` |
+| **Kernel `2-bit` (`ioctl` Ring 0, 1h)** | `128 MiB` | `86.38 ms` (`5.79 GiB/s`) | `101.05` (`2.96x`) | `42.17` (`6.36 ms`) | `2.47x` | `19.65 GiB/s` | `324.0 ns` |
+| **Kernel `2-bit` (`mmap` Zero-Copy, 12h)** | `128 MiB` | — | `140.90` (`4.13x`) | `66.86` (`4.01 ms`) | `3.92x` | `31.14 GiB/s` | **`22.10 ns`** |
+| **Kernel `3-bit → 2-trit` (`ioctl` Ring 0, 1h)** | **`96 MiB`** | `96.88 ms` (`5.16 GiB/s`) | `116.42` (`3.41x`) | `46.74` (`5.74 ms`) | `2.74x` | `16.33 GiB/s` | `310.9 ns` |
+| **Kernel `3-bit → 2-trit` (`mmap` Zero-Copy, 12h)** | **`96 MiB`** | — | **`212.59` (`6.22x`)** | **`93.49` (`2.87 ms`)** | **`5.48x`** | **`32.65 GiB/s`** | `22.36 ns` |
 
-### Fase 3: Inferencia LLM (`GEMV: y = W · x`) con `VPSHUFB` AVX2 (`--gemv --mt`)
+### Fase 3: Inferencia LLM (`GEMV: y = W · x`) con `VPSHUFB` AVX2 (`--gemv --mt --rows 65536 --cols 4096`)
 
 Matriz de pesos $W$ de **`65536 × 4096 = 268.44M` parámetros** × vector de activaciones $x \in [-63, +63]^{4096}$ (12 hilos, L3 barrida):
 
 | Formato de Pesos $W$ | RAM (`MiB`) | Tiempo | `GOPS/s` | Bus DDR4 | vs `FP32` | Est. LLM 3B |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| **1. `FP32` Nativo (`AVX2+FMA`, 32 b/w)** | `1024.00` | `32.31 ms` | `16.62` | `30.95 GiB/s` | `1.00x` | `2.8 tok/s` |
-| **2. `INT8` Cuantizado (`AVX2`, 8 b/w)** | `256.00` | `8.60 ms` | `62.40` | `29.06 GiB/s` | `3.76x` | `10.4 tok/s` |
-| **3. Ternario `2-bit` Exacto (`VPSHUFB`)** | `64.00` | `2.34 ms` | `229.08` | `26.67 GiB/s` | `13.79x` | `38.2 tok/s` |
-| **4. `3-bit → 2-trit` (`VPSHUFB` 1.50 b/w)** | **`48.00`** | **`1.53 ms`** | **`351.35`** | **`30.68 GiB/s`** | **`21.14x`** | **`58.6 tok/s`** |
+| **1. `FP32` Nativo (`AVX2+FMA`, 32 b/w)** | `1024.00` | `27.11 ms` | `19.80` | `36.89 GiB/s` | `1.00x` | `3.3 tok/s` |
+| **2. `INT8` Cuantizado (`AVX2`, 8 b/w)** | `256.00` | `7.10 ms` | `75.63` | `35.22 GiB/s` | `3.82x` | `12.6 tok/s` |
+| **3. Ternario `2-bit` Exacto (`VPSHUFB`)** | `64.00` | `1.61 ms` | `333.74` | `38.85 GiB/s` | `16.85x` | `55.6 tok/s` |
+| **4. `3-bit → 2-trit` (`VPSHUFB` 1.50 b/w)** | **`48.00`** | **`1.16 ms`** | **`461.72`** | **`40.31 GiB/s`** | **`23.32x`** | **`77.0 tok/s`** |
 
 ---
 
 ## 4. Cómo Compilar y Ejecutar
 
-### Tests y Benchmark User-Space (Fase 1)
+### Tests y Benchmark User-Space (Fase 1 y GEMV)
 ```bash
 cargo test --release
 cargo run --release -p ternario-bench -- --size-mb 256 --iters 7
 # Para escalar a buffers de 512 MiB o 1 GiB y modo multihilo (--mt usa todos los hilos):
 cargo run --release -p ternario-bench -- --size-mb 512 --mt
 # Benchmark de inferencia LLM (GEMV y = W · x con VPSHUFB AVX2 en 12 hilos):
-cargo run --release -p ternario-bench -- --gemv --mt --iters 5
+cargo run --release -p ternario-bench -- --gemv --mt --rows 65536 --cols 4096
 ```
 
-### Módulo del Kernel `/dev/ternram` (Fase 2, módulo v0.2 original)
-> En esta copia el módulo es `ternram_ctl` (ver secciones 1-5 arriba); estos pasos describen el benchmark original sobre `/dev/ternram` y
-> requieren compilar/cargar el `ternram.ko` de `crates/ternario`.
-
-Requiere `linux-headers` con `CONFIG_RUST=y` y el mismo `rustc` con el que se compiló el kernel (`/usr/bin/rustc` en Arch Linux):
+### Benchmark contra `/dev/ternram-ctl` (Fase 2)
+Requiere `linux-headers` con `CONFIG_RUST=y`, el mismo `rustc` del kernel (`/usr/bin/rustc` en Arch Linux) y el módulo `ternram_ctl` cargado:
 
 ```bash
-# 1. Compilar el módulo ternram.ko
-make -C kernel/ternram
+# 1. Instalar / cargar el módulo DKMS (crea /dev/ternram-ctl con permisos 0600 para tu usuario)
+sudo ./kernel/ternram/install.sh
 
-# 2. Cargar temporalmente en el kernel y dar permisos al dispositivo
-sudo insmod kernel/ternram/ternram.ko
-sudo chmod 666 /dev/ternram
-sudo dmesg | tail -n 3
+# 2. Compilar y correr el benchmark (crea su pool temporal, mide Ring 0 + mmap y lo destruye al salir)
+cargo build --release -p ternario-bench
+./target/release/ternario-bench --kernel-only --mt --iters 5
 
-# 3. Correr el benchmark contra /dev/ternram
-./target/release/ternario-bench --kernel-only
-
-# 4. Descargar el módulo y liberar toda la RAM reservada
-sudo rmmod ternram
-sudo dmesg | tail -n 3
+# 3. Verificar que no quedó ningún pool reservado
+./target/release/ternramctl list
+./target/release/ternramctl stats
 ```
