@@ -1,2 +1,7 @@
+<<<<<<< HEAD
 [build]
 rustflags = ["-C", "target-cpu=native"]
+=======
+# Compilación portable x86_64: las extensiones AVX2, FMA, BMI2 y POPCNT se detectan
+# dinámicamente en tiempo de ejecución vía `std::is_x86_feature_detected!`.
+>>>>>>> cf2cb0476cb9bb03653f46dc0bea1963a9e99897

@@ -5,5 +5,10 @@ edition = "2021"
 description = "Codificaciones y aritmética ternaria (#![no_std]) compartidas entre User-Space y Kernel"
 
 [features]
+<<<<<<< HEAD
 default = ["alloc"]
+=======
+default = ["std", "alloc"]
+std = ["alloc"]
+>>>>>>> cf2cb0476cb9bb03653f46dc0bea1963a9e99897
 alloc = []

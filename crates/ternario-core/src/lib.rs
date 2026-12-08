@@ -6,13 +6,91 @@
 #[cfg(feature = "alloc")]
 extern crate alloc;
 
+<<<<<<< HEAD
 #[cfg(test)]
+=======
+#[cfg(feature = "std")]
+extern crate std;
+
+#[cfg(all(test, not(feature = "std")))]
+>>>>>>> cf2cb0476cb9bb03653f46dc0bea1963a9e99897
 extern crate std;
 
 #[cfg(feature = "alloc")]
 use alloc::vec::Vec;
 
 // ============================================================================
+<<<<<<< HEAD
+=======
+// Detección dinámica de instrucciones CPU (runtime con `std`, compile-time en `no_std`)
+// ============================================================================
+
+#[inline(always)]
+pub fn has_avx2() -> bool {
+    #[cfg(all(target_arch = "x86_64", feature = "std"))]
+    {
+        std::is_x86_feature_detected!("avx2")
+    }
+    #[cfg(all(target_arch = "x86_64", not(feature = "std")))]
+    {
+        cfg!(target_feature = "avx2")
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        false
+    }
+}
+
+#[inline(always)]
+pub fn has_bmi2() -> bool {
+    #[cfg(all(target_arch = "x86_64", feature = "std"))]
+    {
+        std::is_x86_feature_detected!("bmi2")
+    }
+    #[cfg(all(target_arch = "x86_64", not(feature = "std")))]
+    {
+        cfg!(target_feature = "bmi2")
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        false
+    }
+}
+
+#[inline(always)]
+pub fn has_popcnt() -> bool {
+    #[cfg(all(target_arch = "x86_64", feature = "std"))]
+    {
+        std::is_x86_feature_detected!("popcnt")
+    }
+    #[cfg(all(target_arch = "x86_64", not(feature = "std")))]
+    {
+        cfg!(target_feature = "popcnt")
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        false
+    }
+}
+
+#[inline(always)]
+pub fn has_fma() -> bool {
+    #[cfg(all(target_arch = "x86_64", feature = "std"))]
+    {
+        std::is_x86_feature_detected!("fma")
+    }
+    #[cfg(all(target_arch = "x86_64", not(feature = "std")))]
+    {
+        cfg!(target_feature = "fma")
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        false
+    }
+}
+
+// ============================================================================
+>>>>>>> cf2cb0476cb9bb03653f46dc0bea1963a9e99897
 // Tablas constantes en tiempo de compilación para Packed5Trit (5 trits / byte)
 // ============================================================================
 
@@ -254,8 +332,13 @@ pub fn pext_u64_fast(src: u64, mask: u64) -> u64 {
 }
 
 /// Extrae máscaras `(pos, neg)` de 64 trits `i8` usando AVX2 `_mm256_cmpgt_epi8` + `_mm256_movemask_epi8`.
+<<<<<<< HEAD
 #[cfg(all(feature = "alloc", target_arch = "x86_64", target_feature = "avx2"))]
 #[inline(always)]
+=======
+#[cfg(all(feature = "alloc", target_arch = "x86_64"))]
+#[target_feature(enable = "avx2")]
+>>>>>>> cf2cb0476cb9bb03653f46dc0bea1963a9e99897
 unsafe fn extract_bitplane64_avx2(ptr: *const i8) -> (u64, u64) {
     use core::arch::x86_64::*;
     let zero = _mm256_setzero_si256();
@@ -357,7 +440,11 @@ impl TernaryStorage for BinaryI8Buffer {
 #[cfg(all(feature = "alloc", target_arch = "x86_64"))]
 #[inline(always)]
 fn is_avx2_compile_or_runtime() -> bool {
+<<<<<<< HEAD
     cfg!(target_feature = "avx2")
+=======
+    has_avx2()
+>>>>>>> cf2cb0476cb9bb03653f46dc0bea1963a9e99897
 }
 
 #[cfg(all(feature = "alloc", target_arch = "x86_64"))]
@@ -482,6 +569,7 @@ impl Bitplane2BitBuffer {
         self.blocks.clear();
         self.blocks.reserve(n_blocks);
 
+<<<<<<< HEAD
         let full_blocks = src.len() / 64;
         #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
         {
@@ -523,11 +611,32 @@ impl Bitplane2BitBuffer {
                 }
                 self.blocks.push(BitplaneBlock64 { pos, neg });
             }
+=======
+        #[cfg(target_arch = "x86_64")]
+        if has_avx2() {
+            unsafe { encode_bitplane_avx2(src, &mut self.blocks) };
+            return;
+        }
+
+        for chunk in src.chunks(64) {
+            let mut pos = 0u64;
+            let mut neg = 0u64;
+            for (bit, &v) in chunk.iter().enumerate() {
+                let m = 1u64 << bit;
+                if v > 0 {
+                    pos |= m;
+                } else if v < 0 {
+                    neg |= m;
+                }
+            }
+            self.blocks.push(BitplaneBlock64 { pos, neg });
+>>>>>>> cf2cb0476cb9bb03653f46dc0bea1963a9e99897
         }
     }
 
     pub fn dot(&self, other: &Self) -> i64 {
         assert_eq!(self.n_trits, other.n_trits);
+<<<<<<< HEAD
         let mut acc0 = 0i64;
         let mut acc1 = 0i64;
         let mut i = 0usize;
@@ -556,6 +665,34 @@ impl Bitplane2BitBuffer {
             i += 1;
         }
         acc0 + acc1
+=======
+        dot_bitplane_blocks(&self.blocks, &other.blocks)
+    }
+}
+
+#[cfg(all(feature = "alloc", target_arch = "x86_64"))]
+#[target_feature(enable = "avx2")]
+unsafe fn encode_bitplane_avx2(src: &[i8], blocks: &mut Vec<BitplaneBlock64>) {
+    let full_blocks = src.len() / 64;
+    let ptr = src.as_ptr();
+    for b in 0..full_blocks {
+        let (pos, neg) = extract_bitplane64_avx2(ptr.add(b * 64));
+        blocks.push(BitplaneBlock64 { pos, neg });
+    }
+    let tail = &src[full_blocks * 64..];
+    if !tail.is_empty() {
+        let mut pos = 0u64;
+        let mut neg = 0u64;
+        for (bit, &v) in tail.iter().enumerate() {
+            let m = 1u64 << bit;
+            if v > 0 {
+                pos |= m;
+            } else if v < 0 {
+                neg |= m;
+            }
+        }
+        blocks.push(BitplaneBlock64 { pos, neg });
+>>>>>>> cf2cb0476cb9bb03653f46dc0bea1963a9e99897
     }
 }
 
@@ -583,6 +720,7 @@ impl TernaryStorage for Bitplane2BitBuffer {
     }
 
     fn sum_all(&self) -> i64 {
+<<<<<<< HEAD
         let mut acc0 = 0i64;
         let mut acc1 = 0i64;
         let chunks = self.blocks.chunks_exact(2);
@@ -595,6 +733,9 @@ impl TernaryStorage for Bitplane2BitBuffer {
             acc0 += (blk.pos.count_ones() as i64) - (blk.neg.count_ones() as i64);
         }
         acc0 + acc1
+=======
+        sum_bitplane_blocks(&self.blocks)
+>>>>>>> cf2cb0476cb9bb03653f46dc0bea1963a9e99897
     }
 }
 
@@ -627,6 +768,7 @@ impl Pair3BitRestrictedBuffer {
         self.blocks.clear();
         self.blocks.reserve(n_blocks);
 
+<<<<<<< HEAD
         let full_blocks = src.len() / 128;
         #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
         {
@@ -659,11 +801,22 @@ impl Pair3BitRestrictedBuffer {
             for chunk in src.chunks(128) {
                 self.blocks.push(encode_pair3bit128_scalar(chunk));
             }
+=======
+        #[cfg(target_arch = "x86_64")]
+        if has_avx2() && has_bmi2() {
+            unsafe { encode_pair3bit_restricted_avx2_bmi2(src, &mut self.blocks) };
+            return;
+        }
+
+        for chunk in src.chunks(128) {
+            self.blocks.push(encode_pair3bit128_scalar(chunk));
+>>>>>>> cf2cb0476cb9bb03653f46dc0bea1963a9e99897
         }
     }
 
     pub fn dot(&self, other: &Self) -> i64 {
         assert_eq!(self.n_trits, other.n_trits);
+<<<<<<< HEAD
         let mut acc0 = 0i64;
         let mut acc1 = 0i64;
         let n = self.blocks.len();
@@ -707,6 +860,37 @@ impl Pair3BitRestrictedBuffer {
             i += 1;
         }
         acc0 + acc1
+=======
+        dot_pair3bit128_blocks(&self.blocks, &other.blocks)
+    }
+}
+
+#[cfg(all(feature = "alloc", target_arch = "x86_64"))]
+#[target_feature(enable = "avx2,bmi2")]
+unsafe fn encode_pair3bit_restricted_avx2_bmi2(src: &[i8], blocks: &mut Vec<Pair3BitBlock128>) {
+    use core::arch::x86_64::_pext_u64;
+    const EVEN: u64 = 0x5555_5555_5555_5555;
+    const ODD: u64 = 0xAAAA_AAAA_AAAA_AAAA;
+    let full_blocks = src.len() / 128;
+    let ptr = src.as_ptr();
+    for b in 0..full_blocks {
+        let base = ptr.add(b * 128);
+        let (pos_lo, neg_lo) = extract_bitplane64_avx2(base);
+        let (pos_hi, neg_hi) = extract_bitplane64_avx2(base.add(64));
+
+        let t0_pos = _pext_u64(pos_lo, EVEN) | (_pext_u64(pos_hi, EVEN) << 32);
+        let t1_pos = _pext_u64(pos_lo, ODD) | (_pext_u64(pos_hi, ODD) << 32);
+        let t0_neg = _pext_u64(neg_lo, EVEN) | (_pext_u64(neg_hi, EVEN) << 32);
+        let t1_neg = _pext_u64(neg_lo, ODD) | (_pext_u64(neg_hi, ODD) << 32);
+
+        blocks.push(Pair3BitBlock128::encode_from_bitplanes(
+            t0_pos, t0_neg, t1_pos, t1_neg,
+        ));
+    }
+    let tail = &src[full_blocks * 128..];
+    if !tail.is_empty() {
+        blocks.push(encode_pair3bit128_scalar(tail));
+>>>>>>> cf2cb0476cb9bb03653f46dc0bea1963a9e99897
     }
 }
 
@@ -762,6 +946,7 @@ impl TernaryStorage for Pair3BitRestrictedBuffer {
     }
 
     fn sum_all(&self) -> i64 {
+<<<<<<< HEAD
         let mut acc0 = 0i64;
         let mut acc1 = 0i64;
         let chunks = self.blocks.chunks_exact(2);
@@ -780,6 +965,9 @@ impl TernaryStorage for Pair3BitRestrictedBuffer {
                 - (t0_neg.count_ones() + t1_neg.count_ones()) as i64;
         }
         acc0 + acc1
+=======
+        sum_pair3bit128_blocks(&self.blocks)
+>>>>>>> cf2cb0476cb9bb03653f46dc0bea1963a9e99897
     }
 }
 
@@ -850,6 +1038,7 @@ impl Pair3BitLosslessBuffer {
 
         let mut esc_bit_pos = 0usize;
         let mut cur_esc_word = 0u64;
+<<<<<<< HEAD
         let full_blocks = src.len() / 128;
 
         #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
@@ -922,6 +1111,22 @@ impl Pair3BitLosslessBuffer {
         #[cfg(not(all(target_arch = "x86_64", target_feature = "avx2")))]
         {
             let _ = full_blocks;
+=======
+
+        #[cfg(target_arch = "x86_64")]
+        let used_fast = if has_avx2() && has_bmi2() && has_popcnt() {
+            unsafe {
+                self.encode_into_avx2_bmi2(src, &mut cur_esc_word, &mut esc_bit_pos);
+            }
+            true
+        } else {
+            false
+        };
+        #[cfg(not(target_arch = "x86_64"))]
+        let used_fast = false;
+
+        if !used_fast {
+>>>>>>> cf2cb0476cb9bb03653f46dc0bea1963a9e99897
             for (blk_idx, chunk) in src.chunks(128).enumerate() {
                 if (blk_idx & 3) == 0 {
                     self.superblock_offsets.push(esc_bit_pos as u32);
@@ -963,6 +1168,84 @@ impl Pair3BitLosslessBuffer {
         self.total_escape_bits = esc_bit_pos;
     }
 
+<<<<<<< HEAD
+=======
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2,bmi2,popcnt")]
+    unsafe fn encode_into_avx2_bmi2(
+        &mut self,
+        src: &[i8],
+        cur_esc_word: &mut u64,
+        esc_bit_pos: &mut usize,
+    ) {
+        use core::arch::x86_64::_pext_u64;
+        const EVEN: u64 = 0x5555_5555_5555_5555;
+        const ODD: u64 = 0xAAAA_AAAA_AAAA_AAAA;
+        let full_blocks = src.len() / 128;
+        let ptr = src.as_ptr();
+        for blk_idx in 0..full_blocks {
+            if (blk_idx & 3) == 0 {
+                self.superblock_offsets.push(*esc_bit_pos as u32);
+            }
+            let base = ptr.add(blk_idx * 128);
+            let (pos_lo, neg_lo) = extract_bitplane64_avx2(base);
+            let (pos_hi, neg_hi) = extract_bitplane64_avx2(base.add(64));
+
+            let t0_pos = _pext_u64(pos_lo, EVEN) | (_pext_u64(pos_hi, EVEN) << 32);
+            let t1_pos = _pext_u64(pos_lo, ODD) | (_pext_u64(pos_hi, ODD) << 32);
+            let t0_neg = _pext_u64(neg_lo, EVEN) | (_pext_u64(neg_hi, EVEN) << 32);
+            let t1_neg = _pext_u64(neg_lo, ODD) | (_pext_u64(neg_hi, ODD) << 32);
+
+            let blk = Pair3BitBlock128::encode_from_bitplanes(t0_pos, t0_neg, t1_pos, t1_neg);
+            let cand = blk.escape_candidates();
+            let escaped = t0_pos & t1_pos;
+            let packed_esc = _pext_u64(escaped, cand);
+            let cnt = cand.count_ones();
+            Self::push_escape_bits(
+                &mut self.escape_words,
+                cur_esc_word,
+                esc_bit_pos,
+                packed_esc,
+                cnt,
+            );
+            self.blocks.push(blk);
+        }
+
+        let tail = &src[full_blocks * 128..];
+        if !tail.is_empty() {
+            if (full_blocks & 3) == 0 {
+                self.superblock_offsets.push(*esc_bit_pos as u32);
+            }
+            let mut c0 = 0u64;
+            let mut c1 = 0u64;
+            let mut c2 = 0u64;
+            let pairs = tail.len().div_ceil(2);
+            for p in 0..pairs {
+                let t0 = tail[p * 2];
+                let t1 = if p * 2 + 1 < tail.len() {
+                    tail[p * 2 + 1]
+                } else {
+                    0
+                };
+                let (code, is_pos_pos) = encode_pair_3bit(t0, t1);
+                c0 |= ((code & 1) as u64) << p;
+                c1 |= (((code >> 1) & 1) as u64) << p;
+                c2 |= (((code >> 2) & 1) as u64) << p;
+                if code == 0b011 {
+                    Self::push_escape_bits(
+                        &mut self.escape_words,
+                        cur_esc_word,
+                        esc_bit_pos,
+                        is_pos_pos as u64,
+                        1,
+                    );
+                }
+            }
+            self.blocks.push(Pair3BitBlock128 { c0, c1, c2 });
+        }
+    }
+
+>>>>>>> cf2cb0476cb9bb03653f46dc0bea1963a9e99897
     /// Extrae `count` bits (`0..=64`) desde `escape_words` en la posición `bit_offset`.
     #[inline(always)]
     fn read_escape_bits(&self, bit_offset: usize, count: u32) -> u64 {
@@ -988,6 +1271,7 @@ impl Pair3BitLosslessBuffer {
 
     pub fn dot(&self, other: &Self) -> i64 {
         assert_eq!(self.n_trits, other.n_trits);
+<<<<<<< HEAD
         let mut acc = 0i64;
         let mut esc_a = 0usize;
         let mut esc_b = 0usize;
@@ -1017,6 +1301,9 @@ impl Pair3BitLosslessBuffer {
             acc += pos_cnt - neg_cnt;
         }
         acc
+=======
+        self.dot_superblock_range(other, 0, self.superblock_offsets.len())
+>>>>>>> cf2cb0476cb9bb03653f46dc0bea1963a9e99897
     }
 }
 
@@ -1068,6 +1355,7 @@ impl TernaryStorage for Pair3BitLosslessBuffer {
     }
 
     fn sum_all(&self) -> i64 {
+<<<<<<< HEAD
         let mut acc0 = 0i64;
         let mut acc1 = 0i64;
         let chunks = self.blocks.chunks_exact(2);
@@ -1090,6 +1378,9 @@ impl TernaryStorage for Pair3BitLosslessBuffer {
             extra_ones += w.count_ones() as i64;
         }
         acc0 + acc1 + extra_ones
+=======
+        sum_pair3bit128_blocks(&self.blocks) + count_ones_u64_slice(&self.escape_words)
+>>>>>>> cf2cb0476cb9bb03653f46dc0bea1963a9e99897
     }
 }
 
@@ -1226,7 +1517,43 @@ pub fn dot_i8_slices(a: &[i8], b: &[i8]) -> i64 {
     a.iter().zip(b.iter()).map(|(&x, &y)| (x * y) as i64).sum()
 }
 
+<<<<<<< HEAD
 pub fn sum_bitplane_blocks(blocks: &[BitplaneBlock64]) -> i64 {
+=======
+pub fn count_ones_u64_slice(words: &[u64]) -> i64 {
+    #[cfg(target_arch = "x86_64")]
+    if has_popcnt() {
+        return unsafe { count_ones_u64_slice_popcnt(words) };
+    }
+    count_ones_u64_slice_scalar(words)
+}
+
+#[inline(always)]
+fn count_ones_u64_slice_scalar(words: &[u64]) -> i64 {
+    let mut s = 0i64;
+    for &w in words {
+        s += w.count_ones() as i64;
+    }
+    s
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "popcnt")]
+unsafe fn count_ones_u64_slice_popcnt(words: &[u64]) -> i64 {
+    count_ones_u64_slice_scalar(words)
+}
+
+pub fn sum_bitplane_blocks(blocks: &[BitplaneBlock64]) -> i64 {
+    #[cfg(target_arch = "x86_64")]
+    if has_popcnt() {
+        return unsafe { sum_bitplane_blocks_popcnt(blocks) };
+    }
+    sum_bitplane_blocks_impl(blocks)
+}
+
+#[inline(always)]
+fn sum_bitplane_blocks_impl(blocks: &[BitplaneBlock64]) -> i64 {
+>>>>>>> cf2cb0476cb9bb03653f46dc0bea1963a9e99897
     let mut acc0 = 0i64;
     let mut acc1 = 0i64;
     let chunks = blocks.chunks_exact(2);
@@ -1241,7 +1568,26 @@ pub fn sum_bitplane_blocks(blocks: &[BitplaneBlock64]) -> i64 {
     acc0 + acc1
 }
 
+<<<<<<< HEAD
 pub fn dot_bitplane_blocks(a: &[BitplaneBlock64], b: &[BitplaneBlock64]) -> i64 {
+=======
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "popcnt")]
+unsafe fn sum_bitplane_blocks_popcnt(blocks: &[BitplaneBlock64]) -> i64 {
+    sum_bitplane_blocks_impl(blocks)
+}
+
+pub fn dot_bitplane_blocks(a: &[BitplaneBlock64], b: &[BitplaneBlock64]) -> i64 {
+    #[cfg(target_arch = "x86_64")]
+    if has_popcnt() {
+        return unsafe { dot_bitplane_blocks_popcnt(a, b) };
+    }
+    dot_bitplane_blocks_impl(a, b)
+}
+
+#[inline(always)]
+fn dot_bitplane_blocks_impl(a: &[BitplaneBlock64], b: &[BitplaneBlock64]) -> i64 {
+>>>>>>> cf2cb0476cb9bb03653f46dc0bea1963a9e99897
     debug_assert_eq!(a.len(), b.len());
     let mut acc0 = 0i64;
     let mut acc1 = 0i64;
@@ -1268,7 +1614,26 @@ pub fn dot_bitplane_blocks(a: &[BitplaneBlock64], b: &[BitplaneBlock64]) -> i64 
     acc0 + acc1
 }
 
+<<<<<<< HEAD
 pub fn sum_pair3bit128_blocks(blocks: &[Pair3BitBlock128]) -> i64 {
+=======
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "popcnt")]
+unsafe fn dot_bitplane_blocks_popcnt(a: &[BitplaneBlock64], b: &[BitplaneBlock64]) -> i64 {
+    dot_bitplane_blocks_impl(a, b)
+}
+
+pub fn sum_pair3bit128_blocks(blocks: &[Pair3BitBlock128]) -> i64 {
+    #[cfg(target_arch = "x86_64")]
+    if has_popcnt() {
+        return unsafe { sum_pair3bit128_blocks_popcnt(blocks) };
+    }
+    sum_pair3bit128_blocks_impl(blocks)
+}
+
+#[inline(always)]
+fn sum_pair3bit128_blocks_impl(blocks: &[Pair3BitBlock128]) -> i64 {
+>>>>>>> cf2cb0476cb9bb03653f46dc0bea1963a9e99897
     let mut acc0 = 0i64;
     let mut acc1 = 0i64;
     let chunks = blocks.chunks_exact(2);
@@ -1289,7 +1654,26 @@ pub fn sum_pair3bit128_blocks(blocks: &[Pair3BitBlock128]) -> i64 {
     acc0 + acc1
 }
 
+<<<<<<< HEAD
 pub fn dot_pair3bit128_blocks(a: &[Pair3BitBlock128], b: &[Pair3BitBlock128]) -> i64 {
+=======
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "popcnt")]
+unsafe fn sum_pair3bit128_blocks_popcnt(blocks: &[Pair3BitBlock128]) -> i64 {
+    sum_pair3bit128_blocks_impl(blocks)
+}
+
+pub fn dot_pair3bit128_blocks(a: &[Pair3BitBlock128], b: &[Pair3BitBlock128]) -> i64 {
+    #[cfg(target_arch = "x86_64")]
+    if has_popcnt() {
+        return unsafe { dot_pair3bit128_blocks_popcnt(a, b) };
+    }
+    dot_pair3bit128_blocks_impl(a, b)
+}
+
+#[inline(always)]
+fn dot_pair3bit128_blocks_impl(a: &[Pair3BitBlock128], b: &[Pair3BitBlock128]) -> i64 {
+>>>>>>> cf2cb0476cb9bb03653f46dc0bea1963a9e99897
     debug_assert_eq!(a.len(), b.len());
     let mut acc0 = 0i64;
     let mut acc1 = 0i64;
@@ -1330,11 +1714,33 @@ pub fn dot_pair3bit128_blocks(a: &[Pair3BitBlock128], b: &[Pair3BitBlock128]) ->
     acc0 + acc1
 }
 
+<<<<<<< HEAD
 #[cfg(feature = "alloc")]
 impl Pair3BitLosslessBuffer {
     /// Producto punto sobre un rango de superbloques `[sb_start..sb_end)` con salto `O(1)`
     /// al offset de escape de cada hilo (cero sincronización).
     pub fn dot_superblock_range(&self, other: &Self, sb_start: usize, sb_end: usize) -> i64 {
+=======
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "popcnt")]
+unsafe fn dot_pair3bit128_blocks_popcnt(a: &[Pair3BitBlock128], b: &[Pair3BitBlock128]) -> i64 {
+    dot_pair3bit128_blocks_impl(a, b)
+}
+
+#[cfg(feature = "alloc")]
+impl Pair3BitLosslessBuffer {
+    /// Producto punto sobre un rango de superbloques `[sb_start..sb_end)` con salto `O(1)`
+    /// al offset de escape de cada hilo (cero sincronización) y despacho dinámico `BMI2+POPCNT`.
+    pub fn dot_superblock_range(&self, other: &Self, sb_start: usize, sb_end: usize) -> i64 {
+        #[cfg(target_arch = "x86_64")]
+        if has_bmi2() && has_popcnt() {
+            return unsafe { self.dot_superblock_range_bmi2(other, sb_start, sb_end) };
+        }
+        self.dot_superblock_range_portable(other, sb_start, sb_end)
+    }
+
+    fn dot_superblock_range_portable(&self, other: &Self, sb_start: usize, sb_end: usize) -> i64 {
+>>>>>>> cf2cb0476cb9bb03653f46dc0bea1963a9e99897
         let blk_start = sb_start * 4;
         let blk_end = (sb_end * 4).min(self.blocks.len());
         if blk_start >= blk_end {
@@ -1353,14 +1759,64 @@ impl Pair3BitLosslessBuffer {
             let cnt_a = cand_a.count_ones();
             let bits_a = self.read_escape_bits(esc_a, cnt_a);
             esc_a += cnt_a as usize;
+<<<<<<< HEAD
             a1_pos |= pdep_u64_fast(bits_a, cand_a);
+=======
+            a1_pos |= pdep_u64_portable(bits_a, cand_a);
+>>>>>>> cf2cb0476cb9bb03653f46dc0bea1963a9e99897
 
             let (b0_pos, b0_neg, mut b1_pos, b1_neg) = b.decode_bitplanes();
             let cand_b = !b.c2 & b0_pos;
             let cnt_b = cand_b.count_ones();
             let bits_b = other.read_escape_bits(esc_b, cnt_b);
             esc_b += cnt_b as usize;
+<<<<<<< HEAD
             b1_pos |= pdep_u64_fast(bits_b, cand_b);
+=======
+            b1_pos |= pdep_u64_portable(bits_b, cand_b);
+
+            let p0 = (a0_pos & b0_pos) | (a0_neg & b0_neg);
+            let n0 = (a0_pos & b0_neg) | (a0_neg & b0_pos);
+            let p1 = (a1_pos & b1_pos) | (a1_neg & b1_neg);
+            let n1 = (a1_pos & b1_neg) | (a1_neg & b1_pos);
+
+            acc += (p0.count_ones() + p1.count_ones()) as i64
+                - (n0.count_ones() + n1.count_ones()) as i64;
+        }
+        acc
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "bmi2,popcnt")]
+    unsafe fn dot_superblock_range_bmi2(&self, other: &Self, sb_start: usize, sb_end: usize) -> i64 {
+        use core::arch::x86_64::_pdep_u64;
+        let blk_start = sb_start * 4;
+        let blk_end = (sb_end * 4).min(self.blocks.len());
+        if blk_start >= blk_end {
+            return 0;
+        }
+        let mut esc_a = self.superblock_offsets[sb_start] as usize;
+        let mut esc_b = other.superblock_offsets[sb_start] as usize;
+        let mut acc = 0i64;
+
+        for blk_idx in blk_start..blk_end {
+            let a = *self.blocks.get_unchecked(blk_idx);
+            let b = *other.blocks.get_unchecked(blk_idx);
+
+            let (a0_pos, a0_neg, mut a1_pos, a1_neg) = a.decode_bitplanes();
+            let cand_a = !a.c2 & a0_pos;
+            let cnt_a = cand_a.count_ones();
+            let bits_a = self.read_escape_bits(esc_a, cnt_a);
+            esc_a += cnt_a as usize;
+            a1_pos |= _pdep_u64(bits_a, cand_a);
+
+            let (b0_pos, b0_neg, mut b1_pos, b1_neg) = b.decode_bitplanes();
+            let cand_b = !b.c2 & b0_pos;
+            let cnt_b = cand_b.count_ones();
+            let bits_b = other.read_escape_bits(esc_b, cnt_b);
+            esc_b += cnt_b as usize;
+            b1_pos |= _pdep_u64(bits_b, cand_b);
+>>>>>>> cf2cb0476cb9bb03653f46dc0bea1963a9e99897
 
             let p0 = (a0_pos & b0_pos) | (a0_neg & b0_neg);
             let n0 = (a0_pos & b0_neg) | (a0_neg & b0_pos);

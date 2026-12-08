@@ -3,7 +3,10 @@ resolver = "2"
 members = [
     "crates/ternario-core",
     "crates/ternario-bench",
+<<<<<<< HEAD
     "crates/ternram-client",
+=======
+>>>>>>> cf2cb0476cb9bb03653f46dc0bea1963a9e99897
 ]
 
 [profile.release]

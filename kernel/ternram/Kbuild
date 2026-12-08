@@ -1,3 +1,9 @@
+<<<<<<< HEAD
 obj-m := ternram_ctl.o
 # Instrucciones puramente enteras (GPR, sin FPU/SIMD) soportadas por Ryzen 5 5600X (Zen 3)
 RUSTFLAGS_ternram_ctl.o := -C target-feature=+popcnt,+bmi2
+=======
+obj-m := ternram.o
+# Instrucciones puramente enteras (GPR, sin FPU/SIMD) soportadas por Ryzen 5 5600X (Zen 3)
+RUSTFLAGS_ternram.o := -C target-feature=+popcnt,+bmi2
+>>>>>>> cf2cb0476cb9bb03653f46dc0bea1963a9e99897

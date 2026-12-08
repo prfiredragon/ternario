@@ -279,12 +279,21 @@ fn main() {
         cfg.threads,
         thread::available_parallelism().map(|n| n.get()).unwrap_or(1)
     );
+<<<<<<< HEAD
     #[cfg(target_arch = "x86_64")]
     println!(
         "  Extensiones CPU comp. : AVX2={} | BMI2(PDEP)={} | POPCNT={}",
         cfg!(target_feature = "avx2"),
         cfg!(target_feature = "bmi2"),
         cfg!(target_feature = "popcnt"),
+=======
+    println!(
+        "  Extensiones CPU (dyn) : AVX2={} | FMA={} | BMI2(PDEP/PEXT)={} | POPCNT={}",
+        ternario_core::has_avx2(),
+        ternario_core::has_fma(),
+        ternario_core::has_bmi2(),
+        ternario_core::has_popcnt(),
+>>>>>>> cf2cb0476cb9bb03653f46dc0bea1963a9e99897
     );
     println!("------------------------------------------------------------------------------------------");
     println!("Generando vectores fuente A y B en RAM...");
@@ -299,8 +308,13 @@ fn main() {
 
     if cfg.kernel_only {
         if !kernel_bench::is_kernel_device_present() {
+<<<<<<< HEAD
             eprintln!("Error: /dev/ternram-ctl no está cargado. Ejecuta primero:");
             eprintln!("  sudo ./kernel/ternram/install.sh");
+=======
+            eprintln!("Error: /dev/ternram no está cargado. Ejecuta primero:");
+            eprintln!("  sudo insmod kernel/ternram/ternram.ko");
+>>>>>>> cf2cb0476cb9bb03653f46dc0bea1963a9e99897
             std::process::exit(1);
         }
         let bin_a = BinaryI8Buffer::encode(&raw_a);
@@ -658,8 +672,13 @@ fn main() {
             &base,
         );
     } else {
+<<<<<<< HEAD
         println!("\n[Tip Fase 2] /dev/ternram-ctl no detectado. Para medir contra el módulo del Kernel:");
         println!("  sudo ./kernel/ternram/install.sh");
+=======
+        println!("\n[Tip Fase 2] /dev/ternram no detectado. Para medir contra el módulo del Kernel:");
+        println!("  sudo insmod kernel/ternram/ternram.ko && sudo chmod 666 /dev/ternram");
+>>>>>>> cf2cb0476cb9bb03653f46dc0bea1963a9e99897
         println!("  cargo run --release -p ternario-bench -- --kernel-only");
     }
 }
