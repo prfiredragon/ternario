@@ -6,6 +6,8 @@ Experimento de ingeniería de sistemas y arquitectura de memoria diseñado en **
 2. **Kernel-Space (Fase 2):** Un módulo cargable del Kernel de Linux escrito en **Rust puro (`Rust-for-Linux`)** que crea `/dev/ternram`, reserva RAM física temporalmente vía `vmalloc_user` y expone tanto cómputo en **Ring 0 (`ioctl`)** como acceso directo **`mmap` Zero-Copy**.
 
 ---
+Dejo este codigo para ayudar con futuros projectos. el .ko del kernel no es requerido.
+---
 
 ## 1. Fundamento Matemático: `3 bits → 2 trits`
 
