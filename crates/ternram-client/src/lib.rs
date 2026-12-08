@@ -199,6 +199,9 @@ impl TernPool {
     pub fn as_mut_ptr(&self) -> *mut u8 {
         self.ptr
     }
+    pub fn as_raw_fd(&self) -> std::os::fd::RawFd {
+        self.fd.as_raw_fd()
+    }
 
     /// Estado actual del pool (descriptores abiertos, flags, tamaño).
     pub fn info(&self) -> io::Result<PoolReq> {

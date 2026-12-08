@@ -6,3 +6,4 @@ description = "Benchmark de RAM física (DDR4) y CPU: Binario vs Ternario (2-bit
 
 [dependencies]
 ternario-core = { path = "../ternario-core" }
+ternram-client = { path = "../ternram-client" }

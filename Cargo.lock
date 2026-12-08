@@ -7,6 +7,7 @@ name = "ternario-bench"
 version = "0.1.0"
 dependencies = [
  "ternario-core",
+ "ternram-client",
 ]
 
 [[package]]

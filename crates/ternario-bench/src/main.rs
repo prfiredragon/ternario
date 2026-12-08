@@ -299,8 +299,8 @@ fn main() {
 
     if cfg.kernel_only {
         if !kernel_bench::is_kernel_device_present() {
-            eprintln!("Error: /dev/ternram no está cargado. Ejecuta primero:");
-            eprintln!("  sudo insmod kernel/ternram/ternram.ko");
+            eprintln!("Error: /dev/ternram-ctl no está cargado. Ejecuta primero:");
+            eprintln!("  sudo ./kernel/ternram/install.sh");
             std::process::exit(1);
         }
         let bin_a = BinaryI8Buffer::encode(&raw_a);
@@ -658,8 +658,8 @@ fn main() {
             &base,
         );
     } else {
-        println!("\n[Tip Fase 2] /dev/ternram no detectado. Para medir contra el módulo del Kernel:");
-        println!("  sudo insmod kernel/ternram/ternram.ko && sudo chmod 666 /dev/ternram");
+        println!("\n[Tip Fase 2] /dev/ternram-ctl no detectado. Para medir contra el módulo del Kernel:");
+        println!("  sudo ./kernel/ternram/install.sh");
         println!("  cargo run --release -p ternario-bench -- --kernel-only");
     }
 }
