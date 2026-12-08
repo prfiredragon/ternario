@@ -1,0 +1,1 @@
+/home/robert/rdev/ternario/target/release/ternario-bench: /home/robert/rdev/ternario/crates/ternario-bench/src/gemv.rs /home/robert/rdev/ternario/crates/ternario-bench/src/kernel_bench.rs /home/robert/rdev/ternario/crates/ternario-bench/src/main.rs /home/robert/rdev/ternario/crates/ternario-bench/src/parallel.rs /home/robert/rdev/ternario/crates/ternario-core/src/lib.rs

@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+PKG_NAME="ternram-ctl"      # paquete DKMS (no choca con el ternram v0.2 original)
+MOD_NAME="ternram_ctl"      # nombre del módulo del kernel
+DEV_NAME="ternram-ctl"      # /dev/ternram-ctl
+PKG_VER="0.3.0"
+OWNER_USER="${SUDO_USER:-robert}"
+SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+DKMS_SRC="/usr/src/${PKG_NAME}-${PKG_VER}"
+MODULES_LOAD_CONF="/etc/modules-load.d/${PKG_NAME}.conf"
+UDEV_RULE="/etc/udev/rules.d/99-${PKG_NAME}.rules"
+
+if [[ "${EUID}" -ne 0 ]]; then
+    echo "Error: ejecuta este script con sudo:"
+    echo "  sudo $0"
+    exit 1
+fi
+
+if ! command -v dkms >/dev/null 2>&1; then
+    echo "Error: 'dkms' no está instalado. Instálalo primero en Arch Linux con:"
+    echo "  sudo pacman -S dkms"
+    exit 1
+fi
+
+if [[ ! -x /usr/bin/rustc ]]; then
+    echo "Error: no se encontró /usr/bin/rustc (requerido para coincidir con el kernel de Arch)."
+    exit 1
+fi
+
+KVER="$(uname -r)"
+if [[ ! -d "/lib/modules/${KVER}/build" ]]; then
+    echo "Error: faltan los headers del kernel para ${KVER}. Instálalos con:"
+    echo "  sudo pacman -S linux-headers"
+    exit 1
+fi
+
+echo "==> [1/6] Limpiando instalación previa de ${PKG_NAME} (si existe)..."
+if lsmod | grep -q "^${MOD_NAME}\b"; then
+    modprobe -r "${MOD_NAME}" || rmmod "${MOD_NAME}"
+fi
+if dkms status -m "${PKG_NAME}" | grep -q "${PKG_NAME}"; then
+    for old_ver in "${PKG_VER}"; do
+        if dkms status -m "${PKG_NAME}" -v "${old_ver}" | grep -q "${PKG_NAME}"; then
+            dkms remove -m "${PKG_NAME}" -v "${old_ver}" --all || true
+        fi
+        rm -rf "/usr/src/${PKG_NAME}-${old_ver}"
+    done
+fi
+rm -rf "${DKMS_SRC}"
+
+echo "==> [2/6] Copiando fuentes a ${DKMS_SRC}..."
+mkdir -p "${DKMS_SRC}"
+cp "${SRC_DIR}/Kbuild" \
+   "${SRC_DIR}/Makefile" \
+   "${SRC_DIR}/ternram_ctl.rs" \
+   "${SRC_DIR}/dkms.conf" \
+   "${DKMS_SRC}/"
+
+echo "==> [3/6] Registrando, compilando e instalando en DKMS..."
+dkms add -m "${PKG_NAME}" -v "${PKG_VER}"
+dkms build -m "${PKG_NAME}" -v "${PKG_VER}"
+dkms install -m "${PKG_NAME}" -v "${PKG_VER}"
+
+echo "==> [4/6] Configurando carga automática al inicio (${MODULES_LOAD_CONF})..."
+printf '%s\n' "${MOD_NAME}" > "${MODULES_LOAD_CONF}"
+
+echo "==> [5/6] Configurando regla udev para permisos 0600 de ${OWNER_USER} (${UDEV_RULE})..."
+printf 'KERNEL=="%s", OWNER="%s", MODE="0600"\n' "${DEV_NAME}" "${OWNER_USER}" > "${UDEV_RULE}"
+udevadm control --reload-rules
+
+echo "==> [6/6] Cargando módulo ${MOD_NAME} y verificando /dev/${DEV_NAME}..."
+modprobe "${MOD_NAME}"
+udevadm trigger --name-match="${DEV_NAME}" || true
+sleep 0.2
+
+if [[ -c "/dev/${DEV_NAME}" ]]; then
+    ls -l "/dev/${DEV_NAME}"
+    echo ""
+    echo "Instalación completada. ${PKG_NAME} se recompilará automáticamente con DKMS al actualizar el kernel."
+else
+    echo "Advertencia: el módulo cargó pero /dev/${DEV_NAME} no apareció todavía. Revisa: sudo dmesg | tail -n 10"
+    exit 1
+fi

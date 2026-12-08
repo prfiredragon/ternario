@@ -1,0 +1,13 @@
+[package]
+name = "ternram-client"
+version = "0.1.0"
+edition = "2021"
+description = "Cliente user-space de /dev/ternram-ctl: crea, abre y borra pools de RAM ternaria por nombre (ioctl + mmap Zero-Copy)"
+
+[lib]
+name = "ternram_client"
+path = "src/lib.rs"
+
+[[bin]]
+name = "ternramctl"
+path = "src/main.rs"
