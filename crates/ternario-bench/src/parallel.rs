@@ -1,10 +1,11 @@
 use std::thread;
 
 use ternario_core::{
-    dot_bitplane_blocks, dot_i8_slices, dot_packed5_bytes, dot_pair3bit128_blocks,
-    sum_bitplane_blocks, sum_i8_slice, sum_packed5_bytes, sum_pair3bit128_blocks,
-    BinaryI8Buffer, Bitplane2BitBuffer, BitplaneBlock64, Packed5TritBuffer, Pair3BitBlock128,
-    Pair3BitLosslessBuffer, Pair3BitRestrictedBuffer, TernaryStorage,
+    count_ones_u64_slice, dot_bitplane_blocks, dot_i8_slices, dot_packed5_bytes,
+    dot_pair3bit128_blocks, sum_bitplane_blocks, sum_i8_slice, sum_packed5_bytes,
+    sum_pair3bit128_blocks, BinaryI8Buffer, Bitplane2BitBuffer, BitplaneBlock64,
+    Packed5TritBuffer, Pair3BitBlock128, Pair3BitLosslessBuffer, Pair3BitRestrictedBuffer,
+    TernaryStorage,
 };
 
 pub fn par_reduce_slice<T: Sync, F>(slice: &[T], threads: usize, f: F) -> i64
@@ -95,13 +96,7 @@ pub fn sum_pair3bit_lossless(buf: &Pair3BitLosslessBuffer, threads: usize) -> i6
         return buf.sum_all();
     }
     let blocks_sum = par_reduce_slice(&buf.blocks, threads, sum_pair3bit128_blocks);
-    let esc_sum = par_reduce_slice(&buf.escape_words, threads, |words| {
-        let mut s = 0i64;
-        for &w in words {
-            s += w.count_ones() as i64;
-        }
-        s
-    });
+    let esc_sum = par_reduce_slice(&buf.escape_words, threads, count_ones_u64_slice);
     blocks_sum + esc_sum
 }
 

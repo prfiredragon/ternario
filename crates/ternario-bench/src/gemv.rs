@@ -114,38 +114,35 @@ impl Gemv3BitMatrix {
 }
 
 fn gemv_3bit_worker(data: &[u8], luts: &[[i8; 16]], col_groups: usize, out: &mut [i32]) {
-    #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
-    unsafe {
-        gemv_3bit_worker_avx2(data, luts, col_groups, out);
+    #[cfg(target_arch = "x86_64")]
+    if std::is_x86_feature_detected!("avx2") {
+        unsafe { gemv_3bit_worker_avx2(data, luts, col_groups, out) };
         return;
     }
 
-    #[cfg(not(all(target_arch = "x86_64", target_feature = "avx2")))]
-    {
-        let n_tiles = out.len() / 32;
-        for t in 0..n_tiles {
-            let out_tile = &mut out[t * 32..(t + 1) * 32];
-            out_tile.fill(0);
-            for cg in 0..col_groups {
-                let off = (t * col_groups + cg) * 96;
-                let v0 = &data[off..off + 32];
-                let v1 = &data[off + 32..off + 64];
-                let v2 = &data[off + 64..off + 96];
-                for r in 0..32 {
-                    let p24 = (v0[r] as u32) | ((v1[r] as u32) << 8) | ((v2[r] as u32) << 16);
-                    let mut sum = 0i32;
-                    for p in 0..8 {
-                        let code = ((p24 >> (p * 3)) & 0x07) as usize;
-                        sum += luts[cg * 8 + p][code] as i32;
-                    }
-                    out_tile[r] += sum;
+    let n_tiles = out.len() / 32;
+    for t in 0..n_tiles {
+        let out_tile = &mut out[t * 32..(t + 1) * 32];
+        out_tile.fill(0);
+        for cg in 0..col_groups {
+            let off = (t * col_groups + cg) * 96;
+            let v0 = &data[off..off + 32];
+            let v1 = &data[off + 32..off + 64];
+            let v2 = &data[off + 64..off + 96];
+            for r in 0..32 {
+                let p24 = (v0[r] as u32) | ((v1[r] as u32) << 8) | ((v2[r] as u32) << 16);
+                let mut sum = 0i32;
+                for p in 0..8 {
+                    let code = ((p24 >> (p * 3)) & 0x07) as usize;
+                    sum += luts[cg * 8 + p][code] as i32;
                 }
+                out_tile[r] += sum;
             }
         }
     }
 }
 
-#[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+#[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 unsafe fn gemv_3bit_worker_avx2(
     data: &[u8],
@@ -339,31 +336,29 @@ impl Gemv2BitMatrix {
 }
 
 fn gemv_2bit_worker(data: &[u8], luts: &[[i8; 16]], col_groups: usize, out: &mut [i32]) {
-    #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
-    unsafe {
-        gemv_2bit_worker_avx2(data, luts, col_groups, out);
+    #[cfg(target_arch = "x86_64")]
+    if std::is_x86_feature_detected!("avx2") {
+        unsafe { gemv_2bit_worker_avx2(data, luts, col_groups, out) };
         return;
     }
-    #[cfg(not(all(target_arch = "x86_64", target_feature = "avx2")))]
-    {
-        let n_tiles = out.len() / 32;
-        for t in 0..n_tiles {
-            let out_tile = &mut out[t * 32..(t + 1) * 32];
-            out_tile.fill(0);
-            for cg in 0..col_groups {
-                let off = (t * col_groups + cg) * 32;
-                for r in 0..32 {
-                    let b = data[off + r];
-                    let s0 = luts[cg * 2][(b & 0x0F) as usize] as i32;
-                    let s1 = luts[cg * 2 + 1][((b >> 4) & 0x0F) as usize] as i32;
-                    out_tile[r] += s0 + s1;
-                }
+
+    let n_tiles = out.len() / 32;
+    for t in 0..n_tiles {
+        let out_tile = &mut out[t * 32..(t + 1) * 32];
+        out_tile.fill(0);
+        for cg in 0..col_groups {
+            let off = (t * col_groups + cg) * 32;
+            for r in 0..32 {
+                let b = data[off + r];
+                let s0 = luts[cg * 2][(b & 0x0F) as usize] as i32;
+                let s1 = luts[cg * 2 + 1][((b >> 4) & 0x0F) as usize] as i32;
+                out_tile[r] += s0 + s1;
             }
         }
     }
 }
 
-#[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+#[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 unsafe fn gemv_2bit_worker_avx2(
     data: &[u8],
@@ -461,25 +456,23 @@ fn gemv_int8(w: &[i8], x: &[i8], rows: usize, cols: usize, out: &mut [i32], thre
 }
 
 fn gemv_int8_worker(w: &[i8], x: &[i8], cols: usize, out: &mut [i32]) {
-    #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
-    unsafe {
-        gemv_int8_worker_avx2(w, x, cols, out);
+    #[cfg(target_arch = "x86_64")]
+    if std::is_x86_feature_detected!("avx2") {
+        unsafe { gemv_int8_worker_avx2(w, x, cols, out) };
         return;
     }
-    #[cfg(not(all(target_arch = "x86_64", target_feature = "avx2")))]
-    {
-        for (r, slot) in out.iter_mut().enumerate() {
-            let row = &w[r * cols..(r + 1) * cols];
-            let mut s = 0i32;
-            for (&a, &b) in row.iter().zip(x.iter()) {
-                s += (a as i32) * (b as i32);
-            }
-            *slot = s;
+
+    for (r, slot) in out.iter_mut().enumerate() {
+        let row = &w[r * cols..(r + 1) * cols];
+        let mut s = 0i32;
+        for (&a, &b) in row.iter().zip(x.iter()) {
+            s += (a as i32) * (b as i32);
         }
+        *slot = s;
     }
 }
 
-#[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+#[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 unsafe fn gemv_int8_worker_avx2(w: &[i8], x: &[i8], cols: usize, out: &mut [i32]) {
     use core::arch::x86_64::*;
@@ -531,25 +524,23 @@ fn gemv_fp32(w: &[f32], x: &[f32], rows: usize, cols: usize, out: &mut [f32], th
 }
 
 fn gemv_fp32_worker(w: &[f32], x: &[f32], cols: usize, out: &mut [f32]) {
-    #[cfg(all(target_arch = "x86_64", target_feature = "avx2", target_feature = "fma"))]
-    unsafe {
-        gemv_fp32_worker_avx2_fma(w, x, cols, out);
+    #[cfg(target_arch = "x86_64")]
+    if std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("fma") {
+        unsafe { gemv_fp32_worker_avx2_fma(w, x, cols, out) };
         return;
     }
-    #[cfg(not(all(target_arch = "x86_64", target_feature = "avx2", target_feature = "fma")))]
-    {
-        for (r, slot) in out.iter_mut().enumerate() {
-            let row = &w[r * cols..(r + 1) * cols];
-            let mut s = 0.0f32;
-            for (&a, &b) in row.iter().zip(x.iter()) {
-                s += a * b;
-            }
-            *slot = s;
+
+    for (r, slot) in out.iter_mut().enumerate() {
+        let row = &w[r * cols..(r + 1) * cols];
+        let mut s = 0.0f32;
+        for (&a, &b) in row.iter().zip(x.iter()) {
+            s += a * b;
         }
+        *slot = s;
     }
 }
 
-#[cfg(all(target_arch = "x86_64", target_feature = "avx2", target_feature = "fma"))]
+#[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2,fma")]
 unsafe fn gemv_fp32_worker_avx2_fma(w: &[f32], x: &[f32], cols: usize, out: &mut [f32]) {
     use core::arch::x86_64::*;

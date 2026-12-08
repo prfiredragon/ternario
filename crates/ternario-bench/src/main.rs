@@ -279,12 +279,12 @@ fn main() {
         cfg.threads,
         thread::available_parallelism().map(|n| n.get()).unwrap_or(1)
     );
-    #[cfg(target_arch = "x86_64")]
     println!(
-        "  Extensiones CPU comp. : AVX2={} | BMI2(PDEP)={} | POPCNT={}",
-        cfg!(target_feature = "avx2"),
-        cfg!(target_feature = "bmi2"),
-        cfg!(target_feature = "popcnt"),
+        "  Extensiones CPU (dyn) : AVX2={} | FMA={} | BMI2(PDEP/PEXT)={} | POPCNT={}",
+        ternario_core::has_avx2(),
+        ternario_core::has_fma(),
+        ternario_core::has_bmi2(),
+        ternario_core::has_popcnt(),
     );
     println!("------------------------------------------------------------------------------------------");
     println!("Generando vectores fuente A y B en RAM...");
