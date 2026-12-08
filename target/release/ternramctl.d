@@ -1,0 +1,1 @@
+/home/robert/rdev/invest/crates/ternario-v2/target/release/ternramctl: /home/robert/rdev/invest/crates/ternario-v2/crates/ternram-client/src/lib.rs /home/robert/rdev/invest/crates/ternario-v2/crates/ternram-client/src/main.rs
