@@ -1,0 +1,9 @@
+[package]
+name = "ternario-core"
+version = "0.1.0"
+edition = "2021"
+description = "Codificaciones y aritmética ternaria (#![no_std]) compartidas entre User-Space y Kernel"
+
+[features]
+default = ["alloc"]
+alloc = []
