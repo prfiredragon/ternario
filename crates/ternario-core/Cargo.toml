@@ -6,9 +6,14 @@ description = "Codificaciones y aritmética ternaria (#![no_std]) compartidas en
 
 [features]
 <<<<<<< HEAD
+default = ["std", "alloc"]
+std = ["alloc"]
+=======
+<<<<<<< HEAD
 default = ["alloc"]
 =======
 default = ["std", "alloc"]
 std = ["alloc"]
 >>>>>>> cf2cb0476cb9bb03653f46dc0bea1963a9e99897
+>>>>>>> 81d12358bd00fa83b34991e7c380e081f6d70769
 alloc = []
