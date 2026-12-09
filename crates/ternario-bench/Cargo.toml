@@ -1,16 +1,8 @@
 [package]
 name = "ternario-bench"
-<<<<<<< HEAD
-version = "0.2.0"
-=======
 version = "0.1.0"
->>>>>>> cf2cb0476cb9bb03653f46dc0bea1963a9e99897
 edition = "2021"
 description = "Benchmark de RAM física (DDR4) y CPU: Binario vs Ternario (2-bit, 3-bit->2-trit, 5-trit/byte)"
 
 [dependencies]
 ternario-core = { path = "../ternario-core" }
-<<<<<<< HEAD
-ternram-client = { path = "../ternram-client" }
-=======
->>>>>>> cf2cb0476cb9bb03653f46dc0bea1963a9e99897
