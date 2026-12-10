@@ -3,6 +3,7 @@ set -euo pipefail
 
 PKG_NAME="ternram"
 PKG_VER="0.1.0"
+MOD_NAME="ternram"
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DKMS_SRC="/usr/src/${PKG_NAME}-${PKG_VER}"
 MODULES_LOAD_CONF="/etc/modules-load.d/${PKG_NAME}.conf"
@@ -33,21 +34,23 @@ if [[ ! -d "/lib/modules/${KVER}/build" ]]; then
 fi
 
 echo "==> [1/6] Limpiando instalación previa de ${PKG_NAME} (si existe)..."
-if lsmod | grep -q "^${PKG_NAME}\b"; then
-    modprobe -r "${PKG_NAME}" || rmmod "${PKG_NAME}"
+if lsmod | grep -q "^${MOD_NAME}\b"; then
+    modprobe -r "${MOD_NAME}" || rmmod "${MOD_NAME}"
 fi
-if dkms status -m "${PKG_NAME}" -v "${PKG_VER}" | grep -q "${PKG_NAME}"; then
-    dkms remove -m "${PKG_NAME}" -v "${PKG_VER}" --all
-fi
-rm -rf "${DKMS_SRC}"
+for ver in "${PKG_VER}" "0.2.0"; do
+    if dkms status -m "${PKG_NAME}" -v "${ver}" | grep -q "${PKG_NAME}"; then
+        dkms remove -m "${PKG_NAME}" -v "${ver}" --all
+    fi
+    rm -rf "/usr/src/${PKG_NAME}-${ver}"
+done
 
-echo "==> [2/6] Copiando fuentes a ${DKMS_SRC}..."
+echo "==> [2/6] Copiando fuentes de ${MOD_NAME} (experimento histórico) a ${DKMS_SRC}..."
 mkdir -p "${DKMS_SRC}"
-cp "${SRC_DIR}/Kbuild" \
-   "${SRC_DIR}/Makefile" \
-   "${SRC_DIR}/ternram.rs" \
-   "${SRC_DIR}/dkms.conf" \
-   "${DKMS_SRC}/"
+cp "${SRC_DIR}/Makefile" "${SRC_DIR}/ternram.rs" "${SRC_DIR}/dkms.conf" "${DKMS_SRC}/"
+cat > "${DKMS_SRC}/Kbuild" <<'EOF'
+obj-m := ternram.o
+RUSTFLAGS_ternram.o := -C target-feature=+popcnt,+bmi2
+EOF
 
 echo "==> [3/6] Registrando, compilando e instalando en DKMS..."
 dkms add -m "${PKG_NAME}" -v "${PKG_VER}"
@@ -55,22 +58,21 @@ dkms build -m "${PKG_NAME}" -v "${PKG_VER}"
 dkms install -m "${PKG_NAME}" -v "${PKG_VER}"
 
 echo "==> [4/6] Configurando carga automática al inicio (${MODULES_LOAD_CONF})..."
-printf '%s\n' "${PKG_NAME}" > "${MODULES_LOAD_CONF}"
+printf '%s\n' "${MOD_NAME}" > "${MODULES_LOAD_CONF}"
 
 echo "==> [5/6] Configurando regla udev para permisos 0666 (${UDEV_RULE})..."
-printf 'KERNEL=="%s", MODE="0666"\n' "${PKG_NAME}" > "${UDEV_RULE}"
+printf 'KERNEL=="%s", MODE="0666"\n' "${MOD_NAME}" > "${UDEV_RULE}"
 udevadm control --reload-rules
 
-echo "==> [6/6] Cargando módulo ${PKG_NAME} y verificando /dev/${PKG_NAME}..."
-modprobe "${PKG_NAME}"
-udevadm trigger --name-match="${PKG_NAME}" || true
+echo "==> [6/6] Cargando ${MOD_NAME} y verificando /dev/${MOD_NAME}..."
+modprobe "${MOD_NAME}"
+udevadm trigger --name-match="${MOD_NAME}" || true
 sleep 0.2
 
-if [[ -c "/dev/${PKG_NAME}" ]]; then
-    ls -l "/dev/${PKG_NAME}"
-    echo ""
-    echo "Instalación completada. ${PKG_NAME} se recompilará automáticamente con DKMS al actualizar el kernel."
+if [[ -c "/dev/${MOD_NAME}" ]]; then
+    ls -l "/dev/${MOD_NAME}"
+    echo "Instalación de ${MOD_NAME} completada."
 else
-    echo "Advertencia: el módulo cargó pero /dev/${PKG_NAME} no apareció todavía. Revisa: sudo dmesg | tail -n 10"
+    echo "Advertencia: revisa sudo dmesg | tail -n 10"
     exit 1
 fi
