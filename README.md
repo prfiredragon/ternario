@@ -1,12 +1,16 @@
 # Ternario: Benchmark de RAM Física (Binario vs Ternario) + Módulo de Kernel Linux en Rust
 
-Experimento de ingeniería de sistemas y arquitectura de memoria diseñado en **Rust** para validar en hardware real (`x86_64` binario + DDR4) cuánto rendimiento y densidad de RAM se gana al representar datos en **lógica ternaria balanceada `{-1, 0, +1}`**, comparando:
+Experimento de ingeniería de sistemas y arquitectura de memoria diseñado en **Rust** para validar en hardware real (`x86_64` binario + DDR4) cuánto rendimiento y densidad de RAM se gana al representar datos en **lógica ternaria balanceada `{-1, 0, +1}`**:
 
-1. **User-Space (Fase 1):** Binario nativo (`i8` con `AVX2`) frente a 4 esquemas ternarios, incluyendo el esquema propio **`3 bits → 2 trits`** (variante pura `1.50 b/trit` y variante exacta sin pérdida `~1.67 b/trit`).
-2. **Kernel-Space (Fase 2):** Un módulo cargable del Kernel de Linux escrito en **Rust puro (`Rust-for-Linux`)** que crea `/dev/ternram`, reserva RAM física temporalmente vía `vmalloc_user` y expone tanto cómputo en **Ring 0 (`ioctl`)** como acceso directo **`mmap` Zero-Copy**.
+1. **User-Space (Fase 1 y 3):** Binario nativo (`i8` con `AVX2`) frente a 4 esquemas ternarios, incluyendo el esquema propio **`3 bits → 2 trits`** (variante pura `1.50 b/trit` y variante exacta sin pérdida `~1.67 b/trit`) y multiplicación matriz-vector `GEMV` con `VPSHUFB` para inferencia LLM.
+2. **Kernel-Space Principal (`/dev/ternram-ctl`):** Módulo cargable del Kernel de Linux escrito en **Rust puro (`Rust-for-Linux`)** (`ternram_ctl.ko`) que expone pools dinámicos de RAM ternaria por nombre (`ioctl` + `mmap` Zero-Copy, persistentes o con `FLAG_AUTO_FREE`), acompañado de la librería/CLI [`ternram-client`](crates/ternram-client/) (`ternramctl`) y el puente C-ABI [`ternario-ffi`](crates/ternario-ffi/) para `llama.cpp`.
+3. **Experimento Histórico (`/dev/ternram`):** El módulo original `ternram.ko` de tamaño fijo dual-slot queda preservado como referencia histórica junto con sus benchmarks iniciales.
+
+> [!NOTE]
+> **Estado de Benchmarks (`/dev/ternram-ctl`):** Aún **no se han tomado los benchmarks oficiales de `/dev/ternram-ctl`**. Se añadirán en este `README.md` una vez finalice la recolección de datos actual y se entrenen/prueben los nuevos modelos ternarios.
 
 ---
-Dejo este codigo para ayudar con futuros projectos. el .ko del kernel no es requerido.
+Dejo este código para ayudar con futuros proyectos. El `.ko` del kernel no es requerido para usar `ternario-core` ni los benchmarks de User-Space.
 ---
 
 ## 1. Fundamento Matemático: `3 bits → 2 trits`
@@ -39,26 +43,78 @@ let t1_neg = c1 & (!c0 | c2);
 ## 2. Estructura del Proyecto
 
 ```text
-ternario/
+ternario-v2/
 ├── Cargo.toml                  # Workspace Rust (LTO fat, opt-level 3)
 ├── .cargo/config.toml          # target-cpu=native (AVX2, BMI2, POPCNT)
 ├── crates/
 │   ├── ternario-core/          # Librería #![no_std]: codificaciones, AVX2/BMI2 y tests
-│   └── ternario-bench/         # Benchmark de RAM fría (barrido L3 64 MiB) + cliente /dev/ternram
+│   ├── ternram-client/         # Cliente user-space de /dev/ternram-ctl (TernPool + CLI ternramctl)
+│   ├── ternario-ffi/           # Puente C-ABI (staticlib) entre ternario-core y llama.cpp
+│   └── ternario-bench/         # Benchmark User-Space + /dev/ternram-ctl (y --legacy-ternram)
 └── kernel/
-    └── ternram/                # Módulo del Kernel Linux en Rust puro (ternram.ko)
+    └── ternram/                # Módulos del Kernel Linux en Rust puro
         ├── Kbuild              # Compilación Kbuild con +popcnt,+bmi2 (solo GPR, sin FPU)
         ├── Makefile
-        └── ternram.rs          # Driver MiscDevice /dev/ternram (ioctl Ring 0 + mmap Zero-Copy)
+        ├── ternram_ctl.rs      # Driver principal /dev/ternram-ctl (pools dinámicos + mmap Zero-Copy)
+        ├── install-ctl.sh      # Instalador DKMS/udev/modules-load para ternram_ctl
+        ├── uninstall-ctl.sh    # Desinstalador de ternram_ctl
+        ├── dkms-ctl.conf       # Configuración DKMS para ternram_ctl
+        ├── ternram.rs          # [Histórico] Driver dual-slot /dev/ternram (ioctl + mmap)
+        ├── install.sh          # [Histórico] Instalador para ternram
+        ├── uninstall.sh        # [Histórico] Desinstalador para ternram
+        └── dkms.conf           # [Histórico] Configuración DKMS para ternram
 ```
 
 ---
 
-## 3. Resultados Reales de Hardware
+## 3. Cómo Compilar y Ejecutar (Actual: `/dev/ternram-ctl`)
 
-Medidos en **AMD Ryzen 5 5600X (Zen 3, 6C/12T, L3 32 MiB, Dual-Channel DDR4)** bajo **Arch Linux (`7.3.7-arch1-1`, `CONFIG_RUST=y`)**, con **268,435,456 trits por vector** (`256 MiB` en binario, `512 MiB` en producto punto `A·B`) y expulsión explícita de caché L3 (`64 MiB`) antes de cada iteración.
+### Tests, Benchmark User-Space y `ternramctl`
+```bash
+cargo test --release
+cargo build --release
 
-### Fase 1: User-Space (RAM fría)
+# Benchmark User-Space (Fase 1)
+./target/release/ternario-bench --size-mb 256 --iters 7
+./target/release/ternario-bench --size-mb 512 --mt
+
+# Benchmark de inferencia LLM (GEMV y = W · x con VPSHUFB AVX2)
+./target/release/ternario-bench --gemv --mt --iters 5
+```
+
+### Módulo Principal `/dev/ternram-ctl`
+Requiere `linux-headers` con `CONFIG_RUST=y` y el mismo `rustc` con el que se compiló el kernel:
+
+```bash
+# Instalación persistente (DKMS + udev + modules-load.d)
+sudo ./kernel/ternram/install-ctl.sh
+
+# Inspeccionar pools activos y estadísticas con ternramctl
+./target/release/ternramctl list
+./target/release/ternramctl stats
+
+# Correr el benchmark contra /dev/ternram-ctl (modo por defecto en --kernel-only)
+./target/release/ternario-bench --kernel-only --size-mb 512 --iters 5 --mt
+
+# Desinstalar ternram_ctl
+sudo ./kernel/ternram/uninstall-ctl.sh
+```
+
+Si quieres incluir también la comparativa contra el módulo histórico `/dev/ternram`, añade `--legacy-ternram` (o `--legacy`):
+```bash
+./target/release/ternario-bench --kernel-only --legacy-ternram --size-mb 128 --iters 5 --mt
+```
+
+---
+
+## 4. Histórico: Resultados Iniciales y Módulo `/dev/ternram`
+
+> [!NOTE]
+> Los siguientes resultados pertenecen a la etapa inicial del proyecto (User-Space + módulo histórico `/dev/ternram` de tamaño fijo). **Los benchmarks de `/dev/ternram-ctl` aún están pendientes** y se publicarán aquí más adelante.
+
+Medidos en **AMD Ryzen 5 5600X (Zen 3, 6C/12T, L3 32 MiB, Dual-Channel DDR4)** bajo **Arch Linux (`CONFIG_RUST=y`)**, con expulsión explícita de caché L3 (`64 MiB`) antes de cada iteración.
+
+### Fase 1: User-Space (RAM fría, `268,435,456` trits/vector)
 
 | Esquema | RAM Física | Bits/Trit | Ahorro | Encode (`GT/s`) | Suma (`GT/s`) | Speedup Suma | Dot `A·B` (`GT/s`) | Speedup `A·B` | Latencia Rand |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -78,7 +134,7 @@ Medidos en **AMD Ryzen 5 5600X (Zen 3, 6C/12T, L3 32 MiB, Dual-Channel DDR4)** b
 | **3b. `3-bit → 2-trit` Exacta (`u64`)** | `214 MiB` | **`150.52` (`3.57 ms`)** | **`6.21x`** | **`62.84` (`8.54 ms`)** | **`4.87x`** | `29.33 GiB/s` |
 | **4. Packed Tryte (5-trit/byte)** | `205 MiB` | `118.45` (`4.53 ms`) | `4.89x` | `29.80` (`18.02 ms`) | `2.31x` | `22.06 GiB/s` |
 
-### Fase 2: Módulo del Kernel `/dev/ternram` (`256 MiB` Dual-Slot A+B, `1 GiB` binario equivalente, 12 hilos)
+### Fase 2 (Histórica): Módulo del Kernel `/dev/ternram` (`256 MiB` Dual-Slot A+B, `1 GiB` binario equivalente, 12 hilos)
 
 Medido con `--kernel-only --size-mb 512 --iters 5 --mt` (**536.87 MTrits por vector**, `1024 MiB` binarios en `A+B` comprimidos en `256 MiB` (`2-bit`) o **`192 MiB`** (`3-bit → 2-trit`) dentro del Kernel):
 
@@ -101,36 +157,16 @@ Matriz de pesos $W$ de **`65536 × 4096 = 268.44M` parámetros** × vector de ac
 | **3. Ternario `2-bit` Exacto (`VPSHUFB`)** | `64.00` | `2.34 ms` | `229.08` | `26.67 GiB/s` | `13.79x` | `38.2 tok/s` |
 | **4. `3-bit → 2-trit` (`VPSHUFB` 1.50 b/w)** | **`48.00`** | **`1.53 ms`** | **`351.35`** | **`30.68 GiB/s`** | **`21.14x`** | **`58.6 tok/s`** |
 
----
-
-## 4. Cómo Compilar y Ejecutar
-
-### Tests y Benchmark User-Space (Fase 1)
+### Uso Manual del Módulo Histórico `/dev/ternram`
 ```bash
-cargo test --release
-cargo run --release -p ternario-bench -- --size-mb 256 --iters 7
-# Para escalar a buffers de 512 MiB o 1 GiB y modo multihilo (--mt usa todos los hilos):
-cargo run --release -p ternario-bench -- --size-mb 512 --mt
-# Benchmark de inferencia LLM (GEMV y = W · x con VPSHUFB AVX2 en 12 hilos):
-cargo run --release -p ternario-bench -- --gemv --mt --iters 5
-```
-
-### Módulo del Kernel `/dev/ternram` (Fase 2)
-Requiere `linux-headers` con `CONFIG_RUST=y` y el mismo `rustc` con el que se compiló el kernel (`/usr/bin/rustc` en Arch Linux):
-
-```bash
-# 1. Compilar el módulo ternram.ko
+# Compilar o instalar con el script histórico
 make -C kernel/ternram
-
-# 2. Cargar temporalmente en el kernel y dar permisos al dispositivo
 sudo insmod kernel/ternram/ternram.ko
 sudo chmod 666 /dev/ternram
-sudo dmesg | tail -n 3
 
-# 3. Correr el benchmark contra /dev/ternram
-./target/release/ternario-bench --kernel-only
+# Ejecutar benchmark explícito contra /dev/ternram
+./target/release/ternario-bench --kernel-only --legacy-ternram
 
-# 4. Descargar el módulo y liberar toda la RAM reservada
+# Descargar el módulo
 sudo rmmod ternram
-sudo dmesg | tail -n 3
 ```
