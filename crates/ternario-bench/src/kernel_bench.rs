@@ -1,57 +1,38 @@
 use std::ffi::c_void;
-<<<<<<< HEAD
-use std::hint::black_box;
-=======
 use std::fs::OpenOptions;
 use std::hint::black_box;
 use std::os::fd::AsRawFd;
->>>>>>> cf2cb0476cb9bb03653f46dc0bea1963a9e99897
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use ternario_core::{decode_pair_3bit_single, BitplaneBlock64, Pair3BitBlock128};
-<<<<<<< HEAD
-use ternram_client::{TernPool, CTL_PATH, FLAG_AUTO_FREE, FLAG_EXCL};
-=======
->>>>>>> cf2cb0476cb9bb03653f46dc0bea1963a9e99897
 
 use crate::parallel::{
     dot_bitplane_raw, dot_pair3bit_raw, sum_bitplane_raw, sum_pair3bit_raw,
 };
 use crate::{format_gib_per_s, format_gtrits_per_s, format_mib, L3Evictor};
 
-<<<<<<< HEAD
-const MODE_BITPLANE_2BIT: u64 = 0;
-const MODE_PAIR_3BIT_PURE: u64 = 1;
-
-=======
 const DEV_PATH: &str = "/dev/ternram";
 
 const MODE_BITPLANE_2BIT: u64 = 0;
 const MODE_PAIR_3BIT_PURE: u64 = 1;
 
 const TERN_IOCTL_GET_INFO: libc_ulong = 0x8020_5401;
->>>>>>> cf2cb0476cb9bb03653f46dc0bea1963a9e99897
 const TERN_IOCTL_LOAD_TRITS: libc_ulong = 0xC028_5402;
 const TERN_IOCTL_SUM_KERNEL: libc_ulong = 0x8018_5403;
 const TERN_IOCTL_GET_TRIT: libc_ulong = 0xC010_5404;
 const TERN_IOCTL_DOT_KERNEL: libc_ulong = 0x8018_5405;
 
-<<<<<<< HEAD
-=======
 const PROT_READ: i32 = 0x1;
 const PROT_WRITE: i32 = 0x2;
 const MAP_SHARED: i32 = 0x01;
 const MAP_FAILED: *mut c_void = !0usize as *mut c_void;
 
->>>>>>> cf2cb0476cb9bb03653f46dc0bea1963a9e99897
 #[allow(non_camel_case_types)]
 type libc_ulong = u64;
 
 extern "C" {
     fn ioctl(fd: i32, request: libc_ulong, ...) -> i32;
-<<<<<<< HEAD
-=======
     fn mmap(
         addr: *mut c_void,
         length: usize,
@@ -70,7 +51,6 @@ struct TernInfo {
     active_mode: u64,
     n_trits: u64,
     used_bytes: u64,
->>>>>>> cf2cb0476cb9bb03653f46dc0bea1963a9e99897
 }
 
 #[repr(C)]
@@ -109,11 +89,7 @@ pub struct KernelBaseline {
 }
 
 pub fn is_kernel_device_present() -> bool {
-<<<<<<< HEAD
-    Path::new(CTL_PATH).exists()
-=======
     Path::new(DEV_PATH).exists()
->>>>>>> cf2cb0476cb9bb03653f46dc0bea1963a9e99897
 }
 
 pub fn run_kernel_comparison(
@@ -125,41 +101,16 @@ pub fn run_kernel_comparison(
     evictor: &mut L3Evictor,
     base: &KernelBaseline,
 ) {
-<<<<<<< HEAD
-    let n_trits = raw_a.len();
-    let slot_needed = (n_trits.div_ceil(64) * std::mem::size_of::<BitplaneBlock64>()).div_ceil(4096) * 4096;
-    let requested_bytes = (slot_needed * 2).max(8192);
-    let pool_name = format!("bench-{}", std::process::id());
-
-    let pool = match TernPool::create(&pool_name, requested_bytes as u64, FLAG_AUTO_FREE | FLAG_EXCL) {
-        Ok(p) => p,
-        Err(e) => {
-            eprintln!(
-                "\n[Aviso] No se pudo crear el pool '{}' ({:.2} MiB) en {}: {}",
-                pool_name,
-                format_mib(requested_bytes),
-                CTL_PATH,
-                e
-=======
     let file = match OpenOptions::new().read(true).write(true).open(DEV_PATH) {
         Ok(f) => f,
         Err(e) => {
             eprintln!(
                 "\n[Aviso] {} existe pero no se pudo abrir ({}). Ejecuta `sudo chmod 666 {}` o corre con `sudo`.",
                 DEV_PATH, e, DEV_PATH
->>>>>>> cf2cb0476cb9bb03653f46dc0bea1963a9e99897
             );
             return;
         }
     };
-<<<<<<< HEAD
-    let fd = pool.as_raw_fd();
-    let pool_bytes = pool.len();
-    let slot_bytes = (pool_bytes / 2) & !4095;
-    let mapped_ptr = pool.as_mut_ptr() as *const c_void;
-    let mapped_b_ptr = unsafe { (mapped_ptr as *const u8).add(slot_bytes) as *const c_void };
-
-=======
     let fd = file.as_raw_fd();
 
     let mut info = TernInfo::default();
@@ -195,23 +146,14 @@ pub fn run_kernel_comparison(
     let mapped_b_ptr = unsafe { (mapped_ptr as *const u8).add(slot_bytes) as *const c_void };
 
     let n_trits = raw_a.len();
->>>>>>> cf2cb0476cb9bb03653f46dc0bea1963a9e99897
     let base_sum_gt = format_gtrits_per_s(n_trits, base.bin_sum_sec);
     let base_dot_gt = format_gtrits_per_s(n_trits, base.bin_dot_sec);
 
     println!("\n==========================================================================================================");
-<<<<<<< HEAD
-    println!("  FASE 2: COMPARATIVA KERNEL {} (pool '{}' · Ring 0 ioctl vs mmap Zero-Copy)", CTL_PATH, pool_name);
-    println!("==========================================================================================================");
-    println!(
-        "  Pool creado en Kernel    : '{}' · {:.2} MiB físicos (Slot A: {:.0} MiB + Slot B: {:.0} MiB)",
-        pool_name,
-=======
     println!("  FASE 2: COMPARATIVA KERNEL /dev/ternram (Suma + Producto Punto A·B en Ring 0 ioctl vs mmap Zero-Copy)");
     println!("==========================================================================================================");
     println!(
         "  Pool reservado en Kernel : {:.2} MiB físicos (Slot A: {:.0} MiB + Slot B: {:.0} MiB)",
->>>>>>> cf2cb0476cb9bb03653f46dc0bea1963a9e99897
         format_mib(pool_bytes),
         format_mib(slot_bytes),
         format_mib(slot_bytes)
@@ -423,18 +365,8 @@ pub fn run_kernel_comparison(
     }
 
     println!("==========================================================================================================");
-<<<<<<< HEAD
-    match pool.destroy() {
-        Ok(req) => println!(
-            "  Pool '{}' eliminado ({:.2} MiB devueltos a Linux).",
-            ternram_client::name_to_string(&req.name),
-            format_mib(req.size_bytes as usize)
-        ),
-        Err(e) => eprintln!("  [Aviso] Error eliminando pool '{}': {}", pool_name, e),
-=======
     unsafe {
         munmap(mapped_ptr, pool_bytes);
->>>>>>> cf2cb0476cb9bb03653f46dc0bea1963a9e99897
     }
 }
 
