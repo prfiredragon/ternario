@@ -1,3 +1,4 @@
+mod ctl_bench;
 mod gemv;
 mod kernel_bench;
 mod parallel;
@@ -19,6 +20,7 @@ struct Config {
     random_ops: usize,
     threads: usize,
     kernel_only: bool,
+    legacy_ternram: bool,
     gemv: bool,
     rows: usize,
     cols: usize,
@@ -32,6 +34,7 @@ impl Default for Config {
             random_ops: 5_000_000,
             threads: 1,
             kernel_only: false,
+            legacy_ternram: false,
             gemv: false,
             rows: 65_536,
             cols: 4_096,
@@ -71,6 +74,10 @@ fn parse_args() -> Config {
             }
             "--kernel-only" => {
                 cfg.kernel_only = true;
+                i += 1;
+            }
+            "--legacy-ternram" | "--legacy" => {
+                cfg.legacy_ternram = true;
                 i += 1;
             }
             "--gemv" => {
@@ -298,9 +305,14 @@ fn main() {
     let mut rows: Vec<BenchRow> = Vec::with_capacity(5);
 
     if cfg.kernel_only {
-        if !kernel_bench::is_kernel_device_present() {
-            eprintln!("Error: /dev/ternram no está cargado. Ejecuta primero:");
+        if cfg.legacy_ternram && !kernel_bench::is_kernel_device_present() {
+            eprintln!("Error: /dev/ternram (legacy) no está cargado. Ejecuta primero:");
             eprintln!("  sudo insmod kernel/ternram/ternram.ko");
+            std::process::exit(1);
+        }
+        if !cfg.legacy_ternram && !ctl_bench::is_ctl_device_present() {
+            eprintln!("Error: /dev/ternram-ctl no está cargado. Ejecuta primero:");
+            eprintln!("  sudo kernel/ternram/install-ctl.sh");
             std::process::exit(1);
         }
         let bin_a = BinaryI8Buffer::encode(&raw_a);
@@ -330,15 +342,27 @@ fn main() {
             ref_sum_3bit_pure,
             ref_dot_3bit_pure,
         };
-        kernel_bench::run_kernel_comparison(
-            &raw_a,
-            &raw_b,
-            cfg.iters,
-            cfg.random_ops,
-            cfg.threads,
-            &mut evictor,
-            &base,
-        );
+        if cfg.legacy_ternram {
+            kernel_bench::run_kernel_comparison(
+                &raw_a,
+                &raw_b,
+                cfg.iters,
+                cfg.random_ops,
+                cfg.threads,
+                &mut evictor,
+                &base,
+            );
+        } else {
+            ctl_bench::run_ctl_comparison(
+                &raw_a,
+                &raw_b,
+                cfg.iters,
+                cfg.random_ops,
+                cfg.threads,
+                &mut evictor,
+                &base,
+            );
+        }
         return;
     }
 
@@ -638,7 +662,7 @@ fn main() {
     println!("==========================================================================================");
     println!("Verificación Lossless OK: Binario i8, 2-bit, 3-bit Exacto y 5-trit coinciden al 100%.");
 
-    if kernel_bench::is_kernel_device_present() {
+    if ctl_bench::is_ctl_device_present() || (cfg.legacy_ternram && kernel_bench::is_kernel_device_present()) {
         let base = kernel_bench::KernelBaseline {
             bin_sum_sec: rows[0].sum_sec,
             bin_dot_sec: rows[0].dot_sec,
@@ -648,18 +672,32 @@ fn main() {
             ref_sum_3bit_pure: rows[2].sum_val,
             ref_dot_3bit_pure: rows[2].dot_val,
         };
-        kernel_bench::run_kernel_comparison(
-            &raw_a,
-            &raw_b,
-            cfg.iters,
-            cfg.random_ops,
-            cfg.threads,
-            &mut evictor,
-            &base,
-        );
+        if ctl_bench::is_ctl_device_present() {
+            ctl_bench::run_ctl_comparison(
+                &raw_a,
+                &raw_b,
+                cfg.iters,
+                cfg.random_ops,
+                cfg.threads,
+                &mut evictor,
+                &base,
+            );
+        }
+        if cfg.legacy_ternram && kernel_bench::is_kernel_device_present() {
+            kernel_bench::run_kernel_comparison(
+                &raw_a,
+                &raw_b,
+                cfg.iters,
+                cfg.random_ops,
+                cfg.threads,
+                &mut evictor,
+                &base,
+            );
+        }
     } else {
-        println!("\n[Tip Fase 2] /dev/ternram no detectado. Para medir contra el módulo del Kernel:");
-        println!("  sudo insmod kernel/ternram/ternram.ko && sudo chmod 666 /dev/ternram");
-        println!("  cargo run --release -p ternario-bench -- --kernel-only");
+        println!("\n[Tip Fase 2] /dev/ternram-ctl no detectado. Para medir contra el módulo del Kernel:");
+        println!("  sudo kernel/ternram/install-ctl.sh");
+        println!("  cargo run --release -p ternario-bench -- --kernel-only --mt");
+        println!("  (O usa --legacy-ternram para probar el módulo histórico /dev/ternram)");
     }
 }
