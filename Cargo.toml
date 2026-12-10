@@ -4,6 +4,7 @@ members = [
     "crates/ternario-core",
     "crates/ternario-bench",
     "crates/ternram-client",
+    "crates/ternario-ffi",
 ]
 
 [profile.release]

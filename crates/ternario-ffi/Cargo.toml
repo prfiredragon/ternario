@@ -1,0 +1,13 @@
+[package]
+name = "ternario-ffi"
+version = "0.1.0"
+edition = "2021"
+description = "C-ABI staticlib bridge between ternario-core and llama.cpp (ggml-cpu)"
+
+[lib]
+name = "ternario_ffi"
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+ternario-core = { path = "../ternario-core" }
+ternram-client = { path = "../ternram-client" }

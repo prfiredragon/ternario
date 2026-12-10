@@ -7,11 +7,20 @@ name = "ternario-bench"
 version = "0.1.0"
 dependencies = [
  "ternario-core",
+ "ternram-client",
 ]
 
 [[package]]
 name = "ternario-core"
 version = "0.1.0"
+
+[[package]]
+name = "ternario-ffi"
+version = "0.1.0"
+dependencies = [
+ "ternario-core",
+ "ternram-client",
+]
 
 [[package]]
 name = "ternram-client"
